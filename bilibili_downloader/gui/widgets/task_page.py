@@ -9,6 +9,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -25,7 +26,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from bilibili_downloader.core.live_models import LIVE_CODEC_LABELS
+from bilibili_downloader.core.media_policy import ARTIFACT_LABELS
 from bilibili_downloader.core.models import TaskStatus
+from bilibili_downloader.core.progress import transfer_summary
 from bilibili_downloader.gui.resources.styles import UI_METRICS
 from bilibili_downloader.gui.widgets.combo_box import ComboBox
 from bilibili_downloader.gui.widgets.components import (
@@ -34,6 +38,7 @@ from bilibili_downloader.gui.widgets.components import (
     CommandBar,
     ElidedLabel,
     EmptyState,
+    FlowLayout,
     MessageBox,
     Notice,
     PageHeader,
@@ -44,6 +49,7 @@ from bilibili_downloader.gui.widgets.components import (
     TaskDetailPanel,
     WorkspaceTabs,
     repolish,
+    tabular_font,
 )
 from bilibili_downloader.gui.widgets.download_list import (
     STATUS_TONE_ROLE,
@@ -115,6 +121,110 @@ class _DownloadPanels(QWidget):
         super().resizeEvent(event)
 
 
+class _DownloadDetailPanel(TaskDetailPanel):
+    def __init__(self):
+        super().__init__()
+        self.cover = QLabel()
+        self.cover.setAccessibleName("所选作品封面")
+        self.cover.setAlignment(Qt.AlignCenter)
+        self._heading_layout.insertWidget(0, self.cover)
+        self._metric_grid = QGridLayout()
+        self._metric_tiles = []
+        self.values = []
+        for index, caption in enumerate(("目标规格", "实时速率", "传输体积", "预计剩余")):
+            tile = QWidget()
+            tile.setObjectName("TaskMetric")
+            tile.setAttribute(Qt.WA_StyledBackground, True)
+            tile.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+            layout = QVBoxLayout(tile)
+            layout.setContentsMargins(6, 3, 6, 3)
+            layout.setSpacing(2)
+            heading = QLabel(caption)
+            heading.setObjectName("MetaLabel")
+            layout.addWidget(heading)
+            value = ElidedLabel()
+            if index:
+                value.setFont(tabular_font(value.font()))
+            layout.addWidget(value)
+            self.values.append(value)
+            self._metric_tiles.append(tile)
+            self._metric_grid.addWidget(tile, 0, index)
+        self.body.insertLayout(2, self._metric_grid)
+        self.attachments = QWidget()
+        badges = FlowLayout(self.attachments)
+        badges.setContentsMargins(0, 0, 0, 0)
+        badges.setSpacing(4)
+        self._attachment_badges = {}
+        for kind in ARTIFACT_LABELS:
+            badge = StatusBadge()
+            self._attachment_badges[kind] = badge
+            badges.addWidget(badge)
+        self.body.insertWidget(3, self.attachments)
+        self._docked = False
+        self._cover_pixmap = None
+        self._cover_key = None
+        self.cover.hide()
+
+    def set_docked(self, docked):
+        super().set_docked(docked)
+        self._docked = docked
+        if docked:
+            self._heading_layout.removeWidget(self.cover)
+            self.body.insertWidget(0, self.cover)
+        else:
+            self.body.removeWidget(self.cover)
+            self._heading_layout.insertWidget(0, self.cover)
+        columns = 2 if docked else 4
+        for index, tile in enumerate(self._metric_tiles):
+            self._metric_grid.removeWidget(tile)
+            self._metric_grid.addWidget(tile, index // columns, index % columns)
+        self._render_cover()
+
+    def _render_cover(self):
+        self.cover.setVisible(self._cover_pixmap is not None)
+        if self._cover_pixmap is not None:
+            key = self._cover_pixmap.cacheKey(), self._docked
+            if key != self._cover_key:
+                width, height = (240, 135) if self._docked else (96, 54)
+                self.cover.setPixmap(self._cover_pixmap.scaled(width, height, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                self._cover_key = key
+
+    def set_transfer(self, item, specs, metrics, outcome, thumbnails, active):
+        cover = thumbnails.resolve((item.video_info.cover_url,)) if item and thumbnails and self.parentWidget().isVisible() else None
+        self._cover_pixmap = cover
+        self._render_cover()
+        downloaded = metrics.downloaded_bytes if metrics else 0
+        total = metrics.total_bytes if metrics else 0
+        if total:
+            unit, factor = ("GB", 1024**3) if total >= 1024**3 else ("MB", 1024**2)
+            precision = 0 if total / factor >= 100 else 1
+            volume = f"{downloaded / factor:.{precision}f} / {total / factor:.{precision}f} {unit}"
+        elif downloaded:
+            volume = f"{_size(downloaded)} / —"
+        else:
+            volume = "待确认"
+        speed = transfer_summary(metrics.speed_bytes_per_second, None) if metrics and active else ""
+        eta = _duration(metrics.eta_seconds) if active and metrics and metrics.eta_seconds is not None else ""
+        for value, text in zip(self.values, (specs or "待确认", speed or "—", volume, eta or "待确认")):
+            value.set_full_text(text)
+        requested = [kind for kind in ARTIFACT_LABELS if item and (
+            getattr(item, f"download_{kind}") or kind == "subtitle" and item.download_all_subtitles
+        )]
+        for kind, badge in self._attachment_badges.items():
+            badge.setVisible(kind in requested)
+            if kind not in requested:
+                continue
+            if not outcome:
+                state = "待处理"
+            elif kind in outcome.missing_artifacts:
+                state = "待补全"
+            else:
+                saved = outcome.subtitle_paths if kind == "subtitle" else getattr(outcome, f"{kind}_path")
+                state = "已保存" if saved else "待确认"
+            badge.setText(f"{ARTIFACT_LABELS[kind]} {state}")
+        self.attachments.setVisible(bool(requested))
+
+
 class TaskPage(QWidget):
     room_requested = Signal(int)
     download_requested = Signal()
@@ -138,7 +248,7 @@ class TaskPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(16)
-        self.header = PageHeader("任务中心", "查看下载、录制与历史")
+        self.header = PageHeader("任务中心", "管理下载、当前录制与文件")
         layout.addWidget(self.header)
         self.tabs = WorkspaceTabs()
         layout.addWidget(self.tabs, 1)
@@ -205,7 +315,7 @@ class TaskPage(QWidget):
             button.clicked.connect(signal.emit)
             self._bulk_buttons.append(button)
             actions.addWidget(button)
-        more = QPushButton("更多")
+        more = QPushButton("任务管理")
         more.setObjectName("TableSubtleButton")
         more.setProperty("menuButton", True)
         menu = PopupMenu(more)
@@ -214,6 +324,10 @@ class TaskPage(QWidget):
         self._remove_selected_action = menu.addAction("移除所选", self.remove_selected_requested.emit)
         self._clear_completed_action = menu.addAction("移除完成", self.clear_completed_requested.emit)
         self._bulk_buttons.append(self._clear_completed_action)
+        self._visible_bulk_actions = [
+            menu.addAction("暂停当前列表", self.pause_all_requested.emit),
+            menu.addAction("继续当前列表", self.resume_all_requested.emit),
+        ]
         menu.addSeparator()
         self._pause_entire_action = menu.addAction("暂停全部任务", self.pause_entire_requested.emit)
         self._resume_entire_action = menu.addAction("继续全部任务", self.resume_entire_requested.emit)
@@ -223,8 +337,12 @@ class TaskPage(QWidget):
         self.undo_action = menu.addAction("撤销移除", self.undo_remove_requested.emit)
         self.undo_action.setEnabled(False)
         more.setMenu(menu)
-        actions.addWidget(more)
-        self._download_tools.compact_actions = self._bulk_buttons[:2]
+        self.header.actions.addWidget(more)
+        remove = ActionButton("移除所选")
+        remove.setObjectName("TableSubtleButton")
+        remove.clicked.connect(self.remove_selected_requested.emit)
+        actions.addWidget(remove)
+        self._context_buttons = [*self._bulk_buttons[:2], remove]
         layout.addWidget(self._download_tools)
         self.selection_bar = SelectionBar(contextual=True)
         self.selection_bar.select_visible.connect(self.downloads.select_visible)
@@ -245,7 +363,9 @@ class TaskPage(QWidget):
                 "没有匹配的任务", action="清除筛选", callback=self.clear_download_filters, scene="downloads_filtered",
             )
         )
-        self.download_detail = TaskDetailPanel()
+        self.download_detail = _DownloadDetailPanel()
+        if self.downloads.thumbnails is not None:
+            self.downloads.thumbnails.changed.connect(lambda _url: self._download_selection())
         self.download_detail.hide()
         self._download_panels = _DownloadPanels(self.downloads, self._download_stack, self.download_detail)
         layout.addWidget(self._download_panels, 1)
@@ -319,6 +439,11 @@ class TaskPage(QWidget):
 
     def _selection_actions(self):
         selected = self.downloads.selected_ids()
+        self._download_tools._filters.setVisible(not selected)
+        self._download_tools._actions.setVisible(bool(selected))
+        for button in self._context_buttons:
+            button.setVisible(bool(selected))
+        self._context_buttons[-1].setEnabled(bool(selected) and not self.removing_busy)
         visible = len(self.downloads.selection.state.visible)
         total = len(self.downloads._states)
         self._download_count.setText(f"已选 {len(selected)} 项" if selected else f"显示 {visible} / {total} 项")
@@ -335,6 +460,11 @@ class TaskPage(QWidget):
             button.setEnabled(count > 0 and not self.removing_busy)
             button.setText(f"{title}{target}（{count}）" if action != "clear" else f"移除{target}已完成（{count}）")
             button.setToolTip(f"仅处理{'所选任务' if selected else '当前列表'}中的 {count} 项" + ("，保留文件" if action == "clear" else ""))
+        for menu_action, operation, title in zip(self._visible_bulk_actions, ("pause", "resume"), ("暂停", "继续")):
+            count = len(self.bulk_ids(operation))
+            menu_action.setText(f"{title}当前列表（{count}）")
+            menu_action.setVisible(not selected)
+            menu_action.setEnabled(count > 0 and not self.removing_busy)
         for button, action, title in ((self._pause_entire_action, "pause", "暂停"), (self._resume_entire_action, "resume", "继续")):
             count = len(self.bulk_ids(action, scope="all"))
             button.setText(f"{title}全部任务（{count}）")
@@ -375,16 +505,26 @@ class TaskPage(QWidget):
         specification = self.downloads.item(row, 1)
         progress = self.downloads._progress_at(row)
         state = status.text() if status else ""
+        failed = self.downloads._states.get(task_id) == TaskStatus.FAILED
+        detail = status.toolTip() if status and status.toolTip() != state else ""
+        if not failed and progress and progress.property("stageCaption"):
+            detail = state
         self.download_detail.set_details(
-            item.text(), (progress.property("stageCaption") or state) if progress else state,
+            item.text(), (progress.property("stageCaption") or state) if progress and not failed else state,
             specification.toolTip() if specification else "",
             self.downloads._output_paths.get(task_id, ""),
-            state if progress and progress.property("stageCaption") else status.toolTip() if status and status.toolTip() != state else "",
+            detail,
             status.data(STATUS_TONE_ROLE) if status else "muted",
         )
         outcome = self.downloads._outcomes.get(task_id)
         task = self.downloads.get_item(task_id)
-        if outcome:
+        active = self.downloads._states.get(task_id) in {TaskStatus.DOWNLOADING, TaskStatus.MERGING}
+        self.download_detail.set_transfer(
+            task, specification.text().replace("\n", " · ") if specification else "",
+            self.downloads.transfer_metrics.get(task_id), outcome,
+            self.downloads.thumbnails, active,
+        )
+        if outcome and not failed:
             repair = (lambda: self.downloads.supplement_requested.emit(task_id)) if outcome.missing_artifacts else None
             self.download_detail.set_result(task, outcome, supplement=repair)
             self.download_detail.status.setText("保存结果")
@@ -393,11 +533,16 @@ class TaskPage(QWidget):
         elif task and task.retry_at:
             self.download_detail.set_actions(("立即重试", lambda: self.downloads.retry_requested.emit(task_id)),
                                             ("停止等待", lambda: self.downloads._on_pause_clicked(task_id)), secondary_required=True)
+        elif active:
+            self.download_detail.set_actions(("暂停任务", lambda: self.downloads._on_pause_clicked(task_id)))
+        elif self.downloads._states.get(task_id) in {TaskStatus.PAUSED, TaskStatus.FAILED, TaskStatus.CANCELLED}:
+            self.download_detail.set_actions(("继续任务", lambda: self.downloads.retry_requested.emit(task_id)))
         self._download_panels.set_details_visible(True)
         label = {"authentication": "登录后重试…", "permission": "核对权限后重试…", "storage": "更换目录并重试…", "rate_limit": "查看冷却说明"}.get(task.error_category if task else "")
         if label and self.downloads._states.get(task_id) == TaskStatus.FAILED:
             self.recovery_action.setText(label)
-            self.download_detail.set_actions((label, self._request_recovery))
+            self.download_detail.set_actions((label, self._request_recovery),
+                                             ("手动重试", lambda: self.downloads.retry_requested.emit(task_id)))
 
     def _request_recovery(self):
         focused = self.downloads.selection.state.focused
@@ -685,7 +830,7 @@ class TaskPage(QWidget):
         footer.addWidget(self.export_location)
         footer.addWidget(self.export_button)
         layout.addWidget(self.history_actions)
-        self.tabs.addTab(tab, "录制历史")
+        self.history_page = tab
 
     def update_history(self, sessions):
         self._history_sessions = {s.id: s for s in sessions}
@@ -808,7 +953,8 @@ class TaskPage(QWidget):
             self.history_summary.setToolTip(self.history_detail.toPlainText())
             self.history_title.set_full_text(f"{session.room.author or '未命名直播间'} · {_local_time(session.started_at)}")
             integrity = f"{len(session.gaps)} 处缺口 / {len(session.warnings)} 条提示" if session.gaps or session.warnings else "未记录缺口"
-            self.history_specs.set_full_text(f"{len(session.segments)} 个片段 · {_duration(sum(s.duration for s in session.segments))} · {_size(session.total_size)} · {integrity}")
+            codec = LIVE_CODEC_LABELS.get(session.codec, session.codec)
+            self.history_specs.set_full_text(f"{codec} · {len(session.segments)} 个片段 · {_duration(sum(s.duration for s in session.segments))} · {_size(session.total_size)} · {integrity}")
             self.history_path.set_full_text(f"{'片段' if segment else '录制目录'}：{path}")
             text, tone = ("未导出", "muted")
             if export:

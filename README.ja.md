@@ -40,9 +40,9 @@ Windows、macOS、Linux で動作します。Windows と Apple Silicon Mac 向�
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/biliflow-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/biliflow-light.png">
-    <img src="docs/images/biliflow-dark.png" alt="システムのライト／ダークテーマに対応した BiliFlow の動画ワークスペース" width="960">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/download-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/redesign/download-light.png">
+    <img src="docs/images/redesign/download-dark.png" alt="システムのライト／ダークテーマに対応した BiliFlow の動画ワークスペース" width="960">
   </picture>
 </p>
 
@@ -142,11 +142,11 @@ Release には、固定された FFmpeg のソースアーカイブ、各パッ�
 
 一部の高画質ストリーム、会員向けコンテンツ、アカウント固有の動画にはログインが必要です。BiliFlow は、アカウントがすでに持っている再生権限のみを使用します。API がプレビューのみ、地域制限、DRM、または完全な暗号化されていないストリームなしを返した場合は停止します。
 
-サイドバー（`BiliFlow 官网`）からプロジェクトのサイトを開けます。Daily Top 100（`每日 Top 100`）は、ダウンロード入力欄の下に 1 画面分の動画から表示されます。最後までスクロールするか、さらに読み込む（`加载更多`）を選択すると続きを閲覧できます。カバーまたはタイトルを選択するとブラウザで動画が開き、解析してダウンロード（`解析下载`）を使うとダウンロード設定を選択できます。ログインすると、フォロー中ランキングとライブワークスペースでフォロー中のチャンネルを表示できます。それらのカードには、現在の配信を録画したり監視を有効にしたりするボタンがあります。
+公式サイトは「設定 → このアプリについて・更新」（`设置 → 关于与更新`）から開けます。「ランキング」（`发现榜单`）では全体の Top 100 とフォロー中ランキングを閲覧できます。カバーまたはタイトルを選択するとブラウザで動画が開き、「解析してダウンロード」（`解析下载`）を選ぶとダウンロード画面に移動します。
 
 タスクの状態、出力テンプレート、設定の保存場所については[ユーザーガイド](docs/USER_GUIDE.md)を、起動、解析、FFmpeg、ログインの問題については[トラブルシューティング](docs/TROUBLESHOOTING.md)を参照してください。
 
-**ライブ配信を録画しますか？** ライブ録画ページ（`直播录制`）でルーム ID またはライブルームの URL を追加し、監視を有効にします。タスクセンターには進行中の録画と過去のセグメントが表示され、MP4 でエクスポートできます。監視にはアプリを開いたままにしておく必要があり、アプリが閉じている、スリープ中、またはオフラインの間に逃したコンテンツは復元できません。[ライブ録画ガイド](docs/LIVE_RECORDING.md)を参照してください。
+**ライブ配信を録画しますか？** ライブ録画ページ（`直播录制`）でルーム ID または URL を追加し、監視を有効にします。同じページの「録画履歴」（`录制历史`）で過去のセグメントを確認し、MP4 にエクスポートできます。監視中はアプリを開いたままにしてください。[ライブ録画ガイド](docs/LIVE_RECORDING.md)を参照してください。
 
 **ウィンドウを閉じた後もタスクを実行し続けるには:** macOS では、赤い閉じるボタンと `⌘W` はウィンドウを閉じるだけです。Dock アイコンをクリックすると復元でき、終了するには `⌘Q` またはアプリメニューを使用します。Windows では、閉じるときに システムトレイに最小化 または 終了 を選択でき、選択を記憶させることもできます。これは 設定 → 外観 → ウィンドウ（`设置 → 外观 → 窗口`）で変更できます。トレイアイコンをクリックするとウィンドウが復元され、コンテキストメニューから終了できます。ダウンロード、ライブ監視、録画、エクスポートは、ウィンドウが閉じているときやトレイにあるときも継続します。終了時には進行中のタスクを確認し、クリーンアップが完了するまで待機します。
 
@@ -158,9 +158,9 @@ Xiao Liu は 5 つのローカル時間帯に合わせて、フォアグラウ�
 
 ![12 種類の Xiao Liu のアニメーション](docs/images/mascot/actions/xiaoliu-actions.gif)
 
-動画のダウンロードとライブ録画はひとつのワークスペースを共有します。ダウンロードを追加しても現在のページは開いたままで、タスクセンターにはダウンロードキュー、進行中の録画、録画履歴がまとめられています。設定では、ダウンロード、ライブ録画、ツール／ストレージ、ソフトウェアの更新を扱います。
+ダウンロードを追加しても現在のページは開いたままです。タスクセンターではダウンロードキュー、進行中の録画、ダウンロード済みファイルを確認できます。ライブ録画ページには監視対象ルーム、フォロー中の配信者、録画履歴があります。
 
-![BiliFlow のタスクセンター](docs/images/biliflow-tasks.png)
+![BiliFlow のタスクセンター](docs/images/redesign/tasks.png)
 
 <table>
   <tr>
@@ -172,7 +172,7 @@ Xiao Liu は 5 つのローカル時間帯に合わせて、フォアグラウ�
     <td align="center">ダウンロード設定: テンプレート、形式、アーカイブの追加項目</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/biliflow-light.png" alt="BiliFlow のライトテーマ"></td>
+    <td width="50%"><img src="docs/images/redesign/download-light.png" alt="BiliFlow のライトテーマ"></td>
     <td width="50%"><img src="docs/images/biliflow-login.png" alt="BiliFlow のアカウントログイン"></td>
   </tr>
   <tr>
@@ -183,7 +183,7 @@ Xiao Liu は 5 つのローカル時間帯に合わせて、フォアグラウ�
 
 すべてのスクリーンショットのタイトル、タスク、アカウントの状態にはオフラインのデモデータを使用しています。実際の Cookie、ダウンロード URL、メディアコンテンツは含まれていません。
 
-![BiliFlow のライブ録画ワークスペース](docs/images/biliflow-live.png)
+![BiliFlow のライブ録画ワークスペース](docs/images/redesign/live.png)
 
 両方のテーマ、900×640 / 1120×760 / 1320×860 のレイアウト、主要なインターフェースの状態については、[UI デザインと検証](docs/UI_DESIGN.md)を参照してください。
 

@@ -435,6 +435,7 @@ class AppearanceSettings(BaseModel):
     theme: str = "star_trail"
     mode: str = "system"
     glass_blur: int = DEFAULT_GLASS_BLUR
+    high_readability_glass: bool = True
     backgrounds: WorkspaceBackgrounds = Field(default_factory=WorkspaceBackgrounds)
     background_visibility: WorkspaceBackgroundVisibility = Field(
         default_factory=WorkspaceBackgroundVisibility

@@ -1,4 +1,4 @@
-"""On-demand video discovery for the download workspace."""
+"""On-demand public and account video rankings."""
 
 from datetime import timedelta
 from pathlib import Path
@@ -49,13 +49,11 @@ class _RankingPane(QWidget):
         actions.setSpacing(6)
         self.refresh = QPushButton("刷新" if kind == "following" else "重试")
         self.login = QPushButton("登录 B 站")
-        self.sort = None
-        if kind == "following":
-            self.sort = QComboBox()
-            self.sort.setAccessibleName("关注榜排序")
-            self.sort.addItem("最新发布", False)
-            self.sort.addItem("播放最多", True)
-            actions.addWidget(self.sort)
+        self.sort = QComboBox()
+        self.sort.setAccessibleName("关注榜排序" if kind == "following" else "全站榜排序")
+        self.sort.addItem("最新发布" if kind == "following" else "综合热度", False)
+        self.sort.addItem("播放最多", True)
+        actions.addWidget(self.sort)
         self.refresh.setObjectName("DiscoveryHeaderAction")
         actions.addWidget(self.refresh)
         self.notice_bar = QWidget()
@@ -131,8 +129,7 @@ class DailyRankingsWidget(QWidget):
         for kind in tabs:
             pane = _RankingPane(kind, thumbnails)
             pane.refresh.clicked.connect(lambda _checked=False, tab=kind: self._request(tab, refresh=True))
-            if pane.sort is not None:
-                pane.sort.currentIndexChanged.connect(lambda _: self._present("following"))
+            pane.sort.currentIndexChanged.connect(lambda _index, tab=kind: self._present(tab))
             pane.login.clicked.connect(self.login_requested.emit)
             pane.grid.action_requested.connect(self.parse_requested.emit)
             pane.grid.video_requested.connect(self.open_video_requested.emit)
@@ -148,6 +145,13 @@ class DailyRankingsWidget(QWidget):
     def set_scroll_area(self, scroll):
         for pane in self._panes.values():
             pane.grid.set_scroll_area(scroll)
+
+    def set_compact(self, compact):
+        for pane in self._panes.values():
+            pane.grid.set_column_limit(2 if compact else 3)
+
+    def restore_scroll(self, position):
+        self._current_pane().grid.restore_scroll(position)
 
     def set_loading_enabled(self, enabled):
         self._enabled = enabled
@@ -259,6 +263,9 @@ class DailyRankingsWidget(QWidget):
         messages = []
         if stale:
             messages.append("显示上次榜单。")
+        if snapshot:
+            stamp = snapshot.fetched_at.astimezone(beijing_now().tzinfo).strftime("%m-%d %H:%M")
+            messages.append(f"更新于 {stamp}（北京时间）。")
         if following and snapshot and not snapshot.videos and not pending:
             messages.append("已读取的关注动态中没有可上榜的视频投稿。")
         if result.message and not pending:
@@ -274,8 +281,8 @@ class DailyRankingsWidget(QWidget):
         pane.notice_bar.setVisible(bool(messages))
         had_cards = bool(pane.videos)
         videos = snapshot.videos if snapshot else ()
-        if pane.sort is not None:
-            pane.sort.setVisible(bool(videos))
+        pane.sort.setVisible(bool(videos))
+        if videos and (following or pane.sort.currentData()):
             videos = rank_following_videos(videos, by_plays=pane.sort.currentData())
         pane.set_videos(videos)
         if had_cards != bool(pane.videos) and pane is self._current_pane():

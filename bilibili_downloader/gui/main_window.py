@@ -2,12 +2,14 @@
 
 import json
 import logging
+import shutil
 import sqlite3
 import sys
 import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Event
 
 from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import (
@@ -21,6 +23,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -50,6 +53,7 @@ from bilibili_downloader.core.copyright import (
     COPYRIGHT_NOTICE_TITLE,
     COPYRIGHT_NOTICE_VERSION,
 )
+from bilibili_downloader.core.ffmpeg import FFmpegManager
 from bilibili_downloader.core.models import (
     AUDIO_CODEC_MAP,
     WORKSPACE_NAMES,
@@ -59,6 +63,8 @@ from bilibili_downloader.core.models import (
     VideoInfo,
     VideoQuality,
 )
+from bilibili_downloader.core.progress import transfer_summary
+from bilibili_downloader.core.recorder import find_recorder
 from bilibili_downloader.core.task_repository import TaskRepository
 from bilibili_downloader.core.update_protocol import UpdateError, atomic_json
 from bilibili_downloader.core.updater import RELEASES_PAGE
@@ -68,6 +74,10 @@ from bilibili_downloader.gui.clipboard_controller import (
 )
 from bilibili_downloader.gui.dialogs.batch_dialog import BatchDialog
 from bilibili_downloader.gui.dialogs.login_dialog import LoginDialog
+from bilibili_downloader.gui.dialogs.page_selection import (
+    InlinePageSelection,
+    PageSelectionDialog,
+)
 from bilibili_downloader.gui.dialogs.settings_dialog import SettingsDialog
 from bilibili_downloader.gui.dialogs.update_dialog import UpdateDialog
 from bilibili_downloader.gui.live_controller import LiveUiController
@@ -112,12 +122,16 @@ from bilibili_downloader.gui.widgets.components import (
     help_text,
     repolish,
     scroll_area,
+    tabular_font,
 )
 from bilibili_downloader.gui.widgets.daily_rankings import (
     TAB_TITLES,
     DailyRankingsWidget,
 )
-from bilibili_downloader.gui.widgets.discovery_cards import ThumbnailLoader
+from bilibili_downloader.gui.widgets.discovery_cards import (
+    DiscoveryJob,
+    ThumbnailLoader,
+)
 from bilibili_downloader.gui.widgets.download_configuration import (
     DownloadConfiguration,
     DownloadWorkspace,
@@ -127,11 +141,13 @@ from bilibili_downloader.gui.widgets.download_list import DownloadListWidget
 from bilibili_downloader.gui.widgets.download_options import (
     DownloadOptionCard,
     DownloadOptions,
+    StreamChoices,
 )
 from bilibili_downloader.gui.widgets.hero_panel import HeroPanel
 from bilibili_downloader.gui.widgets.library_page import LibraryPage
 from bilibili_downloader.gui.widgets.live_page import LivePage
 from bilibili_downloader.gui.widgets.pixel_mascot import MascotCard
+from bilibili_downloader.gui.widgets.recent_sources import RecentSources
 from bilibili_downloader.gui.widgets.task_page import TaskPage
 from bilibili_downloader.gui.widgets.video_info import VideoInfoWidget
 from bilibili_downloader.gui.widgets.workspace_background import (
@@ -149,6 +165,26 @@ from bilibili_downloader.utils.validators import is_bilibili_url
 logger = logging.getLogger(__name__)
 
 WEBSITE_URL = "https://1008.si/"
+DISCOVER_WORKSPACE = 4
+
+
+def _probe_workstation(directory, ffmpeg_path, recorder_path):
+    free = None
+    try:
+        requested = Path(directory).expanduser()
+        existing = next(path for path in (requested, *requested.parents) if path.is_dir())
+        free = shutil.disk_usage(existing).free
+    except (OSError, ValueError, StopIteration):
+        pass
+    try:
+        ffmpeg_ready = FFmpegManager.find_executable(ffmpeg_path) is not None
+    except (OSError, ValueError):
+        ffmpeg_ready = False
+    try:
+        recorder_ready = bool(find_recorder(recorder_path))
+    except (OSError, ValueError):
+        recorder_ready = False
+    return free, ffmpeg_ready, recorder_ready
 
 
 class MainWindow(QMainWindow):
@@ -194,6 +230,7 @@ class MainWindow(QMainWindow):
 
         # State
         self._current_video: VideoInfo | None = None
+        self._resolved_stream_cid: int | None = None
         self._resolving_video = False
         self._login_status_request_id = 0
         self._user_profile = {}
@@ -315,6 +352,9 @@ class MainWindow(QMainWindow):
         brand.addWidget(self._brand_copy, 1)
         self._side_layout.addLayout(brand)
         self._side_layout.addSpacing(12)
+        self._discover_nav = IconButton("发现榜单", "star", "NavButton")
+        self._discover_nav.clicked.connect(lambda: self._show_workspace(DISCOVER_WORKSPACE))
+        self._side_layout.addWidget(self._discover_nav)
         self._nav_buttons = []
         for index, (text, icon) in enumerate(
             (("视频下载", "download"), ("直播录制", "live"), ("任务中心", "tasks"))
@@ -333,11 +373,14 @@ class MainWindow(QMainWindow):
         self._settings_nav = IconButton("设置", "settings", "NavButton")
         self._settings_nav.clicked.connect(self._on_settings_triggered)
         self._side_layout.addWidget(self._settings_nav)
-        self._website_button = IconButton("BiliFlow 官网", "external", "NavButton")
-        self._side_layout.addWidget(self._website_button)
         self._side_layout.addStretch()
-        self._mascot_card = MascotCard(self._sidebar)
-        self._side_layout.addWidget(self._mascot_card)
+        self._sidebar_dock = SectionCard()
+        self._sidebar_dock.setObjectName("SidebarDock")
+        self._sidebar_dock.body.setContentsMargins(4, 4, 4, 4)
+        self._sidebar_dock.body.setSpacing(4)
+        self._mascot_card = MascotCard(self._sidebar_dock, compact=True)
+        self._sidebar_dock.body.addWidget(self._mascot_card)
+        self._side_layout.addWidget(self._sidebar_dock)
         self._mode_button = IconButton("跟随系统", "appearance", "SidebarAction")
         self._mode_menu = PopupMenu(self._mode_button)
         self._mode_group = QActionGroup(self)
@@ -349,11 +392,28 @@ class MainWindow(QMainWindow):
             item.triggered.connect(lambda _checked=False, value=mode: self._set_appearance_mode(value))
             self._mode_actions[mode] = item
         self._mode_button.setMenu(self._mode_menu)
-        self._side_layout.addWidget(self._mode_button)
+        self._sidebar_dock.body.addWidget(self._mode_button)
+        self._mode_row = QWidget()
+        mode_layout = QHBoxLayout(self._mode_row)
+        mode_layout.setContentsMargins(0, 0, 0, 0)
+        mode_layout.setSpacing(3)
+        self._mode_switch = QButtonGroup(self._mode_row)
+        self._mode_buttons = {}
+        for label, mode, symbol in (("浅色", "light", "☀"), ("跟随系统", "system", "◐"), ("深色", "dark", "☾")):
+            button = QPushButton(symbol)
+            button.setObjectName("ModeSegment")
+            button.setCheckable(True)
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+            button.clicked.connect(lambda _checked=False, value=mode: self._set_appearance_mode(value))
+            self._mode_switch.addButton(button)
+            mode_layout.addWidget(button, 1)
+            self._mode_buttons[mode] = button
+        self._sidebar_dock.body.addWidget(self._mode_row)
         self._account_text = "未登录"
         self._header_login = AccountButton()
         self._header_login.clicked.connect(self._on_login_triggered)
-        self._side_layout.addWidget(self._header_login)
+        self._sidebar_dock.body.addWidget(self._header_login)
         shell.addWidget(self._sidebar)
         workspace = QWidget()
         self._workspace_shell_layout = QVBoxLayout(workspace)
@@ -378,9 +438,8 @@ class MainWindow(QMainWindow):
             self._live_page.following.login_requested.connect(self._on_login_triggered)
             self._live_page.following.set_account(self._api_client if self._api_client.sessdata else None)
         self._live_page.settings_requested.connect(self._show_settings_tab)
-        self._live_page.history_requested.connect(lambda: self._show_tasks(2))
         self._workspace_pages.addWidget(self._live_page)
-        self._download_list = DownloadListWidget()
+        self._download_list = DownloadListWidget(self._thumbnails)
         self._download_list.retry_requested.connect(self._on_retry_download)
         self._download_list.pause_requested.connect(self._on_pause_requested)
         self._download_list.delete_requested.connect(self._on_delete_download)
@@ -388,6 +447,7 @@ class MainWindow(QMainWindow):
         self._download_list.supplement_requested.connect(self._supplement_download)
         self._download_list.copy_requested.connect(lambda task_id: self._supplement_download(task_id, force_new=True))
         self._task_page = TaskPage(self._download_list, self._live_controller)
+        self._live_page.add_history(self._task_page.history_page)
         self._task_page.download_requested.connect(lambda: self._show_workspace(0))
         self._task_page.room_requested.connect(self._show_room)
         self._task_page.recovery_requested.connect(self._recover_download)
@@ -422,6 +482,7 @@ class MainWindow(QMainWindow):
         )
         self._settings_page.save_requested.connect(self._save_settings)
         self._settings_page.appearance_mode_requested.connect(self._set_appearance_mode)
+        self._settings_page.website_requested.connect(self._open_website)
         self._sync_appearance_mode()
         self._settings_page.cache_requested.connect(self._on_clear_cache)
         self._live_controller.snapshot_changed.connect(self._settings_page.set_live_rooms)
@@ -431,9 +492,10 @@ class MainWindow(QMainWindow):
         )
         settings_layout.addWidget(self._settings_page, 1)
         self._workspace_pages.addWidget(settings_page)
+        discover_header = self._build_discover_page()
         self._setup_workspace_toolbar((
             self._download_header, self._live_page.header,
-            self._task_page.header, settings_header,
+            self._task_page.header, settings_header, discover_header,
         ))
         self._live_controller.snapshot_changed.connect(self._refresh_activity)
         self._activity_timer = QTimer(self)
@@ -448,6 +510,13 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(16)
         self._download_header = PageHeader("视频下载", "收藏喜欢的作品")
+        configure = QPushButton("下载配置")
+        configure.setObjectName("OutputSecondaryButton")
+        configure.clicked.connect(
+            lambda: self._show_batch_output_options() if self._download_tabs.currentIndex() == 1
+            else self._show_output_options()
+        )
+        self._download_header.actions.addWidget(configure)
         layout.addWidget(self._download_header)
         self._download_tabs = SourceTabs()
         body = QWidget()
@@ -497,7 +566,7 @@ class MainWindow(QMainWindow):
         summary.addWidget(self._edit_source)
         self._return_to_rankings = QPushButton("返回榜单")
         self._return_to_rankings.setObjectName("TextButton")
-        self._return_to_rankings.clicked.connect(self._reset_download_source)
+        self._return_to_rankings.clicked.connect(lambda: self._show_workspace(DISCOVER_WORKSPACE))
         summary.addWidget(self._return_to_rankings)
         self._workspace_layout.addWidget(self._resolved_source_row)
         self._resolve_notice = Notice(callback=self._route_current_source)
@@ -507,21 +576,17 @@ class MainWindow(QMainWindow):
         self._content_layout.setContentsMargins(0, 0, 0, 0)
         self._content_layout.setSpacing(16)
         self._video_info = VideoInfoWidget()
-        self._video_info.set_featured(True)
         self._content_layout.addWidget(self._video_info)
+        self._inline_pages = InlinePageSelection()
+        self._inline_pages.changed.connect(self._apply_page_selection)
+        self._content_layout.addWidget(self._inline_pages)
         self._build_output_card()
         self._workspace_layout.addWidget(self._content_section)
         self._content_section.hide()
-        self._ranking_panel = DailyRankingsWidget(
-            TAB_TITLES, self._service_pool,
-            self._config.data_dir / "video-ranking.json", self._thumbnails,
-        )
-        self._ranking_panel.set_account(self._api_client if self._api_client.sessdata else None)
-        self._ranking_panel.login_requested.connect(self._on_login_triggered)
-        self._ranking_panel.parse_requested.connect(self._parse_ranked_video)
-        self._ranking_panel.open_video_requested.connect(self._open_ranked_video)
-        self._ranking_panel.cards_changed.connect(self._sync_download_art)
-        self._workspace_layout.addWidget(self._ranking_panel)
+        self._recent_sources = RecentSources(self._config.data_dir / "recent-sources.json")
+        self._recent_sources.parse_requested.connect(self._parse_ranked_video)
+        self._recent_sources.discover_requested.connect(lambda: self._show_workspace(DISCOVER_WORKSPACE))
+        self._workspace_layout.addWidget(self._recent_sources)
         self._workspace_layout.addStretch()
         self._output_sections = DownloadWorkspace(body, self._configuration)
         self._workspace_scroll = scroll_area(self._output_sections, scroll_edge=True)
@@ -549,8 +614,6 @@ class MainWindow(QMainWindow):
         self._configuration.preview_requested.connect(
             lambda: self._show_download_configuration(batch=self._download_tabs.currentIndex() == 1)
         )
-        if self._ranking_panel is not None:
-            self._ranking_panel.set_scroll_area(self._workspace_scroll)
         layout.addWidget(self._source_surface, 1)
         self._download_footers = ActionBarStack()
         self._download_footers.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -573,6 +636,32 @@ class MainWindow(QMainWindow):
             check.toggled.connect(self._refresh_download_summary)
         self._refresh_download_summary()
         self._workspace_pages.addWidget(page)
+
+    def _build_discover_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(24, 16, 24, 16)
+        header = PageHeader("发现榜单", "全站热门与关注动态")
+        layout.addWidget(header)
+        content = QWidget()
+        body = QVBoxLayout(content)
+        body.setContentsMargins(0, 0, 0, 0)
+        self._ranking_panel = DailyRankingsWidget(
+            TAB_TITLES, self._service_pool,
+            self._config.data_dir / "video-ranking.json", self._thumbnails,
+        )
+        self._ranking_panel.set_account(self._api_client if self._api_client.sessdata else None)
+        self._ranking_panel.login_requested.connect(self._on_login_triggered)
+        self._ranking_panel.parse_requested.connect(self._parse_ranked_video)
+        self._ranking_panel.open_video_requested.connect(self._open_ranked_video)
+        body.addWidget(self._ranking_panel)
+        body.addStretch()
+        self._discover_scroll = scroll_area(content, scroll_edge=True)
+        self._discover_position = 0
+        self._ranking_panel.set_scroll_area(self._discover_scroll)
+        layout.addWidget(self._discover_scroll, 1)
+        self._workspace_pages.addWidget(page)
+        return header
 
     def _build_output_card(self):
         controls = DownloadConfiguration()
@@ -614,10 +703,18 @@ class MainWindow(QMainWindow):
         self._quality_combo = ComboBox()
         self._populate_quality_combo()
         self._quality_combo.currentIndexChanged.connect(self._refresh_codec_options)
-        self._quality_row = FieldRow("画质", self._quality_combo, stacked=False)
+        self._quick_quality = StreamChoices(self._quality_combo, "常用画质")
+        self._quick_quality_row = FieldRow("画质", self._quick_quality, stacked=False)
+        self._quick_quality_row.setMinimumHeight(UI_METRICS.control_height)
+        fields.add_field(self._quick_quality_row)
+        self._quality_row = FieldRow("全部画质", self._quality_combo, stacked=False)
         fields.add_field(self._quality_row)
         self._codec_combo = ComboBox()
         self._populate_codec_combo()
+        self._quick_codec = StreamChoices(self._codec_combo, "可用编码", {7: "AVC", 12: "HEVC", 13: "AV1"})
+        self._quick_codec_row = FieldRow("视频编码", self._quick_codec, stacked=False)
+        self._quick_codec_row.setMinimumHeight(UI_METRICS.control_height)
+        fields.add_field(self._quick_codec_row)
         self._audio_combo = ComboBox()
         self._populate_audio_combo()
         self._codec_row = FieldRow("视频编码", self._codec_combo, stacked=False)
@@ -747,12 +844,22 @@ class MainWindow(QMainWindow):
         batch = self._download_tabs.currentIndex() == 1
         self._download_footers.setCurrentIndex(int(batch))
         self._download_footers.currentWidget()._reflow()
+        eligible = (
+            self._batch_page.preview_ready and bool(self._batch_page.get_video_infos())
+            if batch else bool(self._selected_video_infos())
+        )
+        self._download_footers.setVisible(eligible)
         self._download_fields.set_field_visible(self._parts_row, not batch)
         self._batch_parts.setVisible(batch)
         ready = self._batch_page.preview_ready if batch else self._current_video is not None
         self._configuration.set_summary_host(None if batch else self._hero_layout)
         batch_settings_open = batch and getattr(self, "_batch_settings_dialog", None) is not None
         self._configuration.set_context(batch_settings_open if batch else ready)
+        current_streams = bool(not batch and self._current_video and self._current_video.video_streams
+                               and self._resolved_stream_cid is not None)
+        quick_options = current_streams and self._output_mode_combo.currentData() == OutputMode.VIDEO
+        self._download_fields.set_field_visible(self._quick_quality_row, quick_options)
+        self._download_fields.set_field_visible(self._quick_codec_row, quick_options)
         if batch:
             self._configuration.setVisible(batch_settings_open)
             if batch_settings_open:
@@ -761,11 +868,10 @@ class MainWindow(QMainWindow):
         self._subtitle_check.setEnabled(editable)
         self._all_subtitles_check.setEnabled(editable and self._subtitle_check.isChecked())
         self._content_section.setVisible(self._current_video is not None)
-        if self._ranking_panel is not None:
-            self._ranking_panel.setVisible(
-                not batch and not ready and not self._resolving_video
-                and not self._configuration._preconfigured
-            )
+        self._recent_sources.setVisible(
+            not batch and not ready and not self._resolving_video
+            and not self._configuration._preconfigured
+        )
         self._sync_download_source()
 
     def _sync_download_source(self):
@@ -787,23 +893,17 @@ class MainWindow(QMainWindow):
     def _sync_download_art(self):
         if not hasattr(self, "_empty_download"):
             return
-        compact_rankings = (
-            self._ranking_panel is not None and self._ranking_panel.has_cards
-            and self.height() <= 680 and not self._ranking_panel.isHidden()
-        )
         density = getattr(self, "_density", None)
         page_margin = density.page_margin if density else 24
         padding = density.card_padding if density else 16
         section_gap = density.section_gap if density else 16
-        page_vertical = min(page_margin, 6) if compact_rankings else page_margin
-        vertical = max(8, padding - 7) if compact_rankings else padding
-        self._download_page_layout.setContentsMargins(page_margin, page_vertical, page_margin, page_vertical)
-        self._download_page_layout.setSpacing(min(section_gap, 6) if compact_rankings else section_gap)
-        self._workspace_layout.setSpacing(min(section_gap, 8) if compact_rankings else section_gap)
-        self._hero_layout.setContentsMargins(padding, vertical, padding, vertical)
-        self._hero_layout.setSpacing(6 if compact_rankings else 10)
+        self._download_page_layout.setContentsMargins(page_margin, page_margin, page_margin, page_margin)
+        self._download_page_layout.setSpacing(section_gap)
+        self._workspace_layout.setSpacing(section_gap)
+        self._hero_layout.setContentsMargins(padding, padding, padding, padding)
+        self._hero_layout.setSpacing(10)
         self._empty_download.setVisible(
-            self._current_video is None and self.backdrop.image.isNull() and not compact_rankings
+            self._current_video is None and self.backdrop.image.isNull()
         )
 
     def _set_download_source_editing(self, editing, reason=Qt.OtherFocusReason):
@@ -818,6 +918,8 @@ class MainWindow(QMainWindow):
     def _refresh_download_summary(self, *_args):
         if not hasattr(self, "_download_hint"):
             return
+        self._quick_quality.sync()
+        self._quick_codec.sync()
         audio = self._output_mode_combo.currentData() == OutputMode.AUDIO
         quality = self._quality_combo.currentText() or self._settings.default_quality.label
         codec = {7: "AVC", 12: "HEVC", 13: "AV1"}.get(self._codec_combo.currentData(), "自动编码")
@@ -837,7 +939,10 @@ class MainWindow(QMainWindow):
                                            ("封面", self._cover_check), ("元数据", self._metadata_check)) if check.isChecked()]
         if extras:
             specs += f" · 附加 {len(extras)} 项"
+        estimate = self._download_size_estimate(audio) if count == 1 else None
         state = f"已选 {count} 个任务" if self._current_video else getattr(self, "_download_result_state", "待解析")
+        if estimate is not None:
+            state += f" · 约 {estimate / 1024**2:,.1f} MB"
         self._download_actions.status.setText(state)
         if not self._current_video and state != "待解析":
             specs = f"{state}，请重新解析后加入队列"
@@ -873,6 +978,26 @@ class MainWindow(QMainWindow):
             self._batch_page.output_item_factory = self._make_download_item
             batch_specs = f"{self._audio_combo.currentText()} · 仅音频" if audio else f"视频 · {quality} · {codec}"
             self._batch_page.set_output_summary(f"{batch_specs} · 各作品全部分 P · 逐项确认实际规格", f"保存至 {self._settings.output_dir}")
+
+    def _download_size_estimate(self, audio_only):
+        info = self._current_video
+        selected = self._selected_video_infos()
+        if not info or len(selected) != 1 or selected[0].cid != self._resolved_stream_cid:
+            return None
+        audio_id = self._audio_combo.currentData()
+        audio = next((track for track in info.audio_streams if track.id == audio_id), None)
+        if not audio:
+            return None
+        tracks = [audio]
+        if not audio_only:
+            quality = self._quality_combo.currentData()
+            codec = self._codec_combo.currentData()
+            video = next((track for track in info.video_streams
+                          if quality is not None and track.id == quality.value and track.codecid == codec), None)
+            if not video:
+                return None
+            tracks.append(video)
+        return sum(track.size for track in tracks) if all(track.size > 0 for track in tracks) else None
 
     def _selected_video_infos(self):
         if self._current_video is None:
@@ -978,19 +1103,30 @@ class MainWindow(QMainWindow):
             return False
         if index == 3 and not self._settings_page.dirty:
             self._settings_page.load_settings(self._settings)
+        previous = self._workspace_pages.currentIndex()
+        if previous == DISCOVER_WORKSPACE and index != previous:
+            self._discover_position = self._discover_scroll.verticalScrollBar().value()
         self._workspace_pages.setCurrentIndex(index)
+        if index == DISCOVER_WORKSPACE and index != previous:
+            self._ranking_panel.restore_scroll(self._discover_position)
+        if index == 2 and index != previous:
+            self._task_page._download_selection()
         self._refresh_workspace_background()
         if hasattr(self, "_header_stack"):
             self._header_stack.setCurrentIndex(index)
         self._sync_workspace_actions()
-        for i, button in enumerate([*self._nav_buttons, self._settings_nav]):
+        for i, button in enumerate([*self._nav_buttons, self._settings_nav, self._discover_nav]):
             button.setObjectName("NavButtonActive" if i == index else "NavButton")
             repolish(button)
             button._sync_icon()
+        clipboard = getattr(self, "_clipboard", None)
+        if clipboard is not None:
+            clipboard.refresh_prompt()
         return True
 
     def _refresh_workspace_background(self):
-        workspace = WORKSPACE_NAMES[self._workspace_pages.currentIndex()]
+        index = self._workspace_pages.currentIndex()
+        workspace = WORKSPACE_NAMES[0 if index == DISCOVER_WORKSPACE else index]
         reference = getattr(self._settings.appearance.backgrounds, workspace)
         entry = builtin_background(reference)
         self._workspace_pages.set_background(
@@ -1002,6 +1138,7 @@ class MainWindow(QMainWindow):
             getattr(self._settings.appearance.background_visibility, workspace)
         )
         self._workspace_pages.set_glass_blur(self._settings.appearance.glass_blur)
+        self.backdrop.set_protection(self._settings.appearance.high_readability_glass)
         self._sync_download_art()
 
     def paintEvent(self, event):
@@ -1092,12 +1229,23 @@ class MainWindow(QMainWindow):
         self._sync_edit_actions()
 
     def _show_tasks(self, tab=0):
+        if tab == 2:
+            if self._show_workspace(1):
+                self._live_page.show_history()
+            return
         if self._show_workspace(2):
-            self._task_page.tabs.setCurrentIndex(tab)
+            if tab == 3:
+                self._task_page.tabs.setCurrentWidget(self._library_page)
+            else:
+                self._task_page.tabs.setCurrentIndex(tab)
 
     def _show_room(self, room_id):
         if self._show_workspace(1):
             self._live_page.select_room(room_id)
+
+    def _show_live_rooms(self):
+        if self._show_workspace(1):
+            self._live_page.show_rooms()
 
     def _show_settings_tab(self, tab):
         if self._show_workspace(3):
@@ -1140,10 +1288,12 @@ class MainWindow(QMainWindow):
         # is off. Follow the visible form, including its disclosure and footer.
         if hasattr(self, "_download_footers"):
             video = self._output_mode_combo.currentData() == OutputMode.VIDEO
-            chain = [self._choose_pages_btn, self._output_mode_combo,
-                     self._quality_combo if video else self._audio_combo,
-                     self._danmaku_check, self._subtitle_check, self._all_subtitles_check,
+            chain = [self._choose_pages_btn, self._output_mode_combo]
+            chain.extend([self._quality_combo, *self._quick_quality.buttons, *self._quick_codec.buttons]
+                         if video else [self._audio_combo])
+            chain.extend([self._danmaku_check, self._subtitle_check, self._all_subtitles_check,
                      self._cover_check, self._metadata_check, self._configuration.advanced.toggle]
+            )
             if self._configuration.advanced.toggle.isChecked():
                 if video:
                     chain.extend([self._codec_combo, self._audio_combo, self._aspect_combo])
@@ -1268,41 +1418,49 @@ class MainWindow(QMainWindow):
         else:
             self._page_combo.addItem("单 P 视频", "current")
         self._page_combo.blockSignals(False)
+        self._inline_pages.set_pages(info.pages if info.is_multi_part else [])
+        self._inline_pages.select(info.pages if info.is_multi_part else [])
+        self._inline_pages.setVisible(info.is_multi_part)
 
     def _choose_pages(self):
-        from bilibili_downloader.gui.dialogs.page_selection import PageSelectionDialog
         if self._current_video is None:
             return
         selection = self._page_combo.currentData()
         selected = self._current_video.pages if selection == "all" else [selection] if hasattr(selection, "cid") else self._selected_pages
         dialog = PageSelectionDialog(self._current_video.pages, {p.cid for p in selected}, self, title=self._current_video.title)
         if dialog.exec():
-            self._selected_pages = dialog.selected_pages()
-            if len(self._selected_pages) == 1:
-                self._page_combo.setCurrentIndex(self._page_combo.findData(self._selected_pages[0]))
-                self._refresh_download_summary()
-                return
-            if len(self._selected_pages) == len(self._current_video.pages):
-                self._page_combo.setCurrentIndex(self._page_combo.findData("all"))
-                self._refresh_download_summary()
-                return
+            self._apply_page_selection(dialog.selected_pages())
+
+    def _apply_page_selection(self, pages):
+        if self._current_video is None:
+            return
+        self._selected_pages = pages
+        if len(pages) == 1:
+            index = self._page_combo.findData(pages[0])
+        elif len(pages) == len(self._current_video.pages):
+            index = self._page_combo.findData("all")
+        else:
             index = self._page_combo.findData("selected")
             if index < 0:
                 self._page_combo.addItem("自选分 P", "selected")
                 index = self._page_combo.count() - 1
-            self._page_combo.setItemText(index, f"自选 {len(self._selected_pages)} P")
-            self._page_combo.setCurrentIndex(index)
-            self._refresh_download_summary()
+            self._page_combo.setItemText(index, f"自选 {len(pages)} P")
+        self._page_combo.setCurrentIndex(index)
+        self._refresh_download_summary()
 
     def _on_page_changed(self, *_):
         self._page_stream_request += 1
         selection = self._page_combo.currentData()
+        if self._current_video and self._current_video.is_multi_part:
+            pages = self._current_video.pages if selection == "all" else [selection] if hasattr(selection, "cid") else self._selected_pages
+            self._inline_pages.select(pages)
         if self._current_video is None or not hasattr(selection, "cid"):
             if self._current_video is not None:
                 self._download_btn.setEnabled(True)
                 self._resolve_notice.set_message("")
             return
         token, source_info = self._page_stream_request, self._current_video
+        self._resolved_stream_cid = None
         worker = ResolveWorker(self._api_client, "", video_info=source_info.for_page(selection))
         self._page_stream_workers.add(worker)
         self._download_btn.setEnabled(False)
@@ -1313,6 +1471,7 @@ class MainWindow(QMainWindow):
             if token != self._page_stream_request or self._current_video is not source_info:
                 return
             self._current_video.video_streams, self._current_video.audio_streams = videos, audios
+            self._resolved_stream_cid = info.cid if ok else None
             self._apply_stream_options(videos, audios, ok, self._quality_combo.currentData())
             self._download_btn.setEnabled(True)
             self._resolve_notice.set_message("" if ok else "该分 P 规格待确认，下载时将重新核对。", "info" if ok else "warning")
@@ -1331,6 +1490,8 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_sidebar"):
             return
         compact = width < UI_METRICS.sidebar_breakpoint
+        if hasattr(self, "_ranking_panel"):
+            self._ranking_panel.set_compact(compact)
         if hasattr(self, "_batch_page"):
             self._batch_page._preview.setMinimumHeight(140 if width < 1000 else 264)
         self._sidebar.setFixedWidth(UI_METRICS.sidebar_compact_width if compact else UI_METRICS.sidebar_width)
@@ -1346,9 +1507,14 @@ class MainWindow(QMainWindow):
             48 if self._chrome.expanded and self._desktop_platform == "darwin" else 24,
             12 if compact else 16, 16,
         )
-        for widget in (self._brand_copy, self._mascot_card):
+        for widget in (self._brand_copy, self._mascot_card.caption):
             widget.setVisible(not compact)
-        for button in [*self._nav_buttons, self._settings_nav, self._website_button, self._mode_button, self._header_login]:
+        self._sidebar_dock.body.setContentsMargins(2 if compact else 4, 4, 2 if compact else 4, 4)
+        self._mascot_card.body.setContentsMargins(0 if compact else 6, 6, 0 if compact else 6, 6)
+        self._mode_row.setVisible(not compact)
+        self._mode_button.setVisible(compact)
+        prominent = [*self._nav_buttons, self._settings_nav, self._discover_nav, self._mode_button, self._header_login]
+        for button in prominent:
             button.set_compact(compact)
         if not compact:
             self._header_login.setText(
@@ -1438,7 +1604,7 @@ class MainWindow(QMainWindow):
         view_menu = menubar.addMenu("显示(&V)")
         workspace_group = QActionGroup(self)
         self._workspace_actions = []
-        for index, text in enumerate(("视频下载", "直播录制", "任务中心", "设置")):
+        for index, text in enumerate(("视频下载", "直播录制", "任务中心", "设置", "发现榜单")):
             item = action(f"workspace_{index}", text, lambda _checked=False, page=index: self._show_workspace(page), QKeySequence(f"Ctrl+{index + 1}"))
             item.setCheckable(True)
             workspace_group.addAction(item)
@@ -1452,8 +1618,6 @@ class MainWindow(QMainWindow):
         help_menu = menubar.addMenu("帮助(&H)")
         website = action("website", "BiliFlow 官网", self._open_website)
         help_menu.addAction(website)
-        self._website_button.clicked.connect(website.trigger)
-        website.changed.connect(lambda: self._website_button.setEnabled(website.isEnabled()))
         help_menu.addAction(action("about", "关于 BiliFlow", self._on_about_triggered, role=QAction.AboutRole))
         # Buttons consume the same QAction; signals already connected above are
         # disconnected to avoid executing an operation twice.
@@ -1704,7 +1868,13 @@ class MainWindow(QMainWindow):
         from bilibili_downloader.gui.widgets.feedback import FeedbackBar
         self._status_bar = FeedbackBar()
         self.setStatusBar(self._status_bar)
-        self._status_bar.showMessage("就绪")
+        self._workstation_key = ()
+        self._workstation_pending = None
+        self._workstation_checked_at = 0.0
+        self._workstation_status = QLabel("正在检查工具与存储…")
+        self._workstation_status.setObjectName("MetaLabel")
+        self._workstation_status.setTextFormat(Qt.PlainText)
+        self._status_bar.addWidget(self._workstation_status)
         self._login_status_label = QLabel("未登录")
         self._login_status_label.setObjectName("MutedLabel")
         # Account status is presented once, in the sidebar.
@@ -1713,9 +1883,12 @@ class MainWindow(QMainWindow):
         self._download_activity.clicked.connect(lambda: self._show_tasks(0))
         self._record_activity = QPushButton("录制 0")
         self._record_activity.setObjectName("ActivityButton")
-        self._record_activity.clicked.connect(lambda: self._show_tasks(1))
+        for button in (self._download_activity, self._record_activity):
+            button.setFont(tabular_font(button.font()))
+        self._record_activity.clicked.connect(self._show_live_rooms)
         self._status_bar.addPermanentWidget(self._download_activity)
         self._status_bar.addPermanentWidget(self._record_activity)
+        self._status_bar.showMessage("就绪")
         self._refresh_activity()
 
     def _present_live_message(self, message, tone="info"):
@@ -1740,13 +1913,51 @@ class MainWindow(QMainWindow):
             for state in self._download_list._states.values()
         )
         recording = sum(row["active"] for row in self._live_controller.rows)
-        self._download_activity.setText(f"下载 {count}")
-        self._record_activity.setText(f"录制 {recording}")
+        download_rate = sum(
+            metrics.speed_bytes_per_second for key, metrics in self._download_list.transfer_metrics.items()
+            if self._download_list._states.get(key) == TaskStatus.DOWNLOADING
+        )
+        recording_rate = sum(row["speed"] for row in self._live_controller.rows if row["active"])
+        for button, label, total, rate in (
+            (self._download_activity, "下载", count, download_rate),
+            (self._record_activity, "录制", recording, recording_rate),
+        ):
+            speed = transfer_summary(rate, None)
+            button.setText(f"{label} {total} · {speed}" if speed else f"{label} {total}")
+        self._refresh_workstation_status()
         self._tasks_nav.setToolTip(f"任务中心 · {count} 项下载 / {recording} 场录制")
         self._live_nav.setToolTip(f"直播录制 · {recording} 场正在录制")
         self._task_page.refresh_downloads()
         if self._lifecycle:
             self._lifecycle.refresh_activity()
+
+    def _refresh_workstation_status(self):
+        if self._startup_paused or self._shutdown_started or self._workstation_pending:
+            return
+        key = self._settings.output_dir, self._settings.ffmpeg_path, self._settings.live.recorder_path
+        if key == self._workstation_key and time.monotonic() - self._workstation_checked_at < 60:
+            return
+        self._workstation_key = key
+        self._workstation_pending = Event()
+        job = DiscoveryJob("workstation", self._workstation_pending, lambda: _probe_workstation(*key))
+        job.signals.finished.connect(self._present_workstation_status, Qt.QueuedConnection)
+        self._service_pool.start(job)
+
+    def _present_workstation_status(self, _kind, request, result):
+        if request is not self._workstation_pending:
+            return
+        self._workstation_pending = None
+        self._workstation_checked_at = time.monotonic()
+        expected = self._settings.output_dir, self._settings.ffmpeg_path, self._settings.live.recorder_path
+        if expected != self._workstation_key:
+            self._refresh_workstation_status()
+            return
+        free, ffmpeg_ready, recorder_ready = result
+        space = f"可用 {free / 1024**3:.1f} GB" if free is not None else "空间待确认"
+        ffmpeg = "FFmpeg 就绪" if ffmpeg_ready else "FFmpeg 待配置"
+        recorder = "录制引擎就绪" if recorder_ready else "录制引擎待配置"
+        self._workstation_status.setText(f"{space} · {ffmpeg} · {recorder}")
+        self._workstation_status.setToolTip(f"默认下载目录：{expected[0]}")
 
     def _set_login_status_label(self, text, style_name, tooltip="", *, account_name=None):
         self._login_status_label.setText(text)
@@ -1803,6 +2014,7 @@ class MainWindow(QMainWindow):
                 status_text=record.status_text,
                 output_path=record.output_path,
                 warnings=record.warnings,
+                error=record.error,
             )
             if record.status == TaskStatus.COMPLETED and record.outcome is not None:
                 self._download_list.mark_done(record.id, record.outcome)
@@ -1999,6 +2211,8 @@ class MainWindow(QMainWindow):
 
         focus_source = self._url_input.hasFocus() or self._resolve_btn.hasFocus()
         self._current_video = info
+        self._resolved_stream_cid = info.cid if playurl_ok else None
+        self._recent_sources.remember(info)
         self._editing_download_source = False
         self._resolve_btn.setText("重新解析")
         self._download_result_state = "已解析"
@@ -2108,23 +2322,14 @@ class MainWindow(QMainWindow):
         if self._current_video is None:
             self._show_error("请先解析一个视频链接")
             return
+        video_infos = self._selected_video_infos()
+        if not video_infos:
+            return
 
         if not self._validate_download_configuration():
             return
         if not self._confirm_copyright_acknowledgement():
             return
-
-        page_selection = self._page_combo.currentData()
-        if page_selection == "selected":
-            video_infos = [self._current_video.for_page(page) for page in self._selected_pages]
-        elif page_selection == "all":
-            video_infos = [
-                self._current_video.for_page(page) for page in self._current_video.pages
-            ]
-        elif hasattr(page_selection, "cid"):
-            video_infos = [self._current_video.for_page(page_selection)]
-        else:
-            video_infos = [self._current_video]
 
         added = sum(
             self._enqueue_download(self._make_download_item(video_info))
@@ -2134,7 +2339,7 @@ class MainWindow(QMainWindow):
         message = f"已加入 {added} 个下载任务" + (
             f"，跳过 {skipped} 个重复项" if skipped else ""
         )
-        self._status_bar.show_feedback(message, "查看任务", lambda: self._show_tasks(0))
+        self._status_bar.show_feedback(message, "查看任务中心", lambda: self._show_tasks(0))
         self._refresh_activity()
 
     def _validate_download_configuration(self, *, batch=False):
@@ -2336,15 +2541,16 @@ class MainWindow(QMainWindow):
         if self._download_list.get_item(download_id) is None:
             return
         self._download_list.mark_failed(download_id, error)
+        summary = error.split("\n", 1)[0]
         self._task_repository.update(
             download_id,
             status=TaskStatus.FAILED,
-            status_text=f"失败：{error[:120]}",
+            status_text=f"失败：{summary[:120]}",
             error=error,
             speed_bytes_per_second=0,
             eta_seconds=None,
         )
-        self._download_feedback(download_id, f"下载失败：{error}")
+        self._download_feedback(download_id, f"下载失败：{summary}")
         worker = self._download_attempts.get(download_id)
         item = self._download_list.get_item(download_id)
         item.error_category = getattr(worker, "error_category", "")
@@ -2416,14 +2622,14 @@ class MainWindow(QMainWindow):
             status_text=text,
         )
 
-    def _on_download_metrics(self, download_id: int, speed: float, eta):
+    def _on_download_metrics(self, download_id: int, metrics):
         if self._download_list.get_item(download_id) is None or download_id in self._download_list.removing_ids:
             return
-        self._download_list.update_transfer_metrics(download_id, speed, eta)
+        self._download_list.update_transfer_metrics(download_id, metrics)
         self._task_repository.update(
             download_id,
-            speed_bytes_per_second=max(0.0, speed),
-            eta_seconds=eta,
+            speed_bytes_per_second=max(0.0, metrics.speed_bytes_per_second),
+            eta_seconds=metrics.eta_seconds,
         )
 
     def _on_pause_requested(self, download_id: int):
@@ -2569,7 +2775,7 @@ class MainWindow(QMainWindow):
             self._download_list.add_item(
                 record.item, download_id=record.id, status=record.status,
                 progress=record.progress, status_text=record.status_text,
-                output_path=record.output_path, warnings=record.warnings,
+                output_path=record.output_path, warnings=record.warnings, error=record.error,
             )
             restored += 1
         skipped = len(self._removed_task_records) - restored
@@ -2965,6 +3171,7 @@ class MainWindow(QMainWindow):
     def _sync_appearance_mode(self):
         mode = self._settings.appearance.mode
         self._mode_actions[mode].setChecked(True)
+        self._mode_buttons[mode].setChecked(True)
         label = dict((value, text) for text, value in APPEARANCE_MODES)[mode]
         self._mode_button.full_text = label
         self._mode_button.setText("" if self.width() < 1120 else label)

@@ -454,7 +454,16 @@ class BatchDialog(AppDialog):
         self._draft_button = ActionButton("待解析 0")
         self._draft_button.setObjectName("OutputSecondaryButton")
         self._draft_button.clicked.connect(self._show_draft)
-        self._action_bar.row.insertWidget(0, self._draft_button)
+        self._source_actions = QWidget()
+        source_actions = QHBoxLayout(self._source_actions)
+        source_actions.setContentsMargins(8, 4, 8, 8)
+        source_actions.addWidget(self._draft_button)
+        source_actions.addStretch()
+        self._preview_source_action = ActionButton()
+        self._preview_source_action.setObjectName("PrimaryButton")
+        self._preview_source_action.clicked.connect(self._submit_footer)
+        source_actions.addWidget(self._preview_source_action)
+        layout.insertWidget(0, self._source_actions)
         self._action_bar.edit_button.setText("下载设置")
         self._action_bar.edit_button.setProperty("alwaysVisible", True)
 
@@ -716,9 +725,14 @@ class BatchDialog(AppDialog):
             content_height = row_height + (row_height + rows.spacing()) * max(0, len(buttons) - 1)
             requested = (margins.top() + margins.bottom() + heading.sizeHint().height()
                          + layout.spacing() + max(content_height, rows.sizeHint().height()) + 8)
-            height = max(60, min(324, requested, anchor.y() - bounds.top() - 8))
-            popup.setFixedSize(min(420, bounds.width() - 32), height)
-            popup.move(anchor.x(), anchor.y() - height)
+            below = self._draft_button.mapToGlobal(QPoint(0, self._draft_button.height() + 6))
+            above_space = anchor.y() - bounds.top() - 8
+            below_space = bounds.bottom() - below.y() - 8
+            above = above_space >= min(requested, 324) or above_space >= below_space
+            height = max(60, min(324, requested, above_space if above else below_space))
+            width = min(420, bounds.width() - 32)
+            popup.setFixedSize(width, height)
+            popup.move(min(anchor.x(), bounds.right() - width - 8), anchor.y() - height if above else below.y())
             if buttons:
                 target = buttons[min(focus, len(buttons) - 1)]
                 target.setFocus()
@@ -819,6 +833,10 @@ class BatchDialog(AppDialog):
         self._selected_label.setVisible(bool(status))
         self._add_btn.setText(action)
         self._add_btn.setEnabled(enabled)
+        if self._source_discovery is not None:
+            self._preview_source_action.setText(action)
+            self._preview_source_action.setEnabled(enabled)
+            self._source_actions.setVisible(not self.preview_ready and (self._busy or bool(count) or self._collapse_btn.isChecked()))
 
     def _submit_footer(self):
         if self._source_discovery is None or self.preview_ready:

@@ -33,6 +33,8 @@ def test_followed_live_cards_load_in_workspace_and_dispatch_by_state(workspace, 
     workspace.show()
     assert requests == []
     workspace._show_workspace(1)
+    assert requests == []
+    page.tabs.setCurrentIndex(1)
     qtbot.waitUntil(lambda: len(follow.grid._cards) == 3)
     assert requests == [("fixture", 1)]
     assert [(card.key, card.action) for card in follow.grid._cards] == [
@@ -79,7 +81,9 @@ def test_followed_live_cards_load_in_workspace_and_dispatch_by_state(workspace, 
     assert card_for("2").action_button.text() == "查看房间"
     card_for("2").action_button.click()
     assert page._room_id() == 2
+    assert page.tabs.currentIndex() == 0
     follow.set_account(None)
+    page.tabs.setCurrentIndex(1)
     assert not follow.grid._cards and follow.login.isVisible()
 
 
@@ -102,17 +106,19 @@ def test_followed_live_scroll_renders_current_page_before_fetching_another(works
     workspace.resize(900, 640)
     workspace.show()
     workspace._show_workspace(1)
+    page.tabs.setCurrentIndex(1)
     qtbot.waitUntil(lambda: len(follow.grid._cards) == 8)
     grid = follow.grid
-    qtbot.waitUntil(lambda: len(grid._widgets) == grid._columns())
+    qtbot.waitUntil(lambda: bool(grid._widgets))
     first_row = grid._widgets.copy()
     qtbot.waitUntil(lambda: len(covers) == len(first_row))
-    bar = page._scroll.verticalScrollBar()
+    assert 0 < len(first_row) < 8
+    bar = page._following_scroll.verticalScrollBar()
     previous_maximum = bar.maximum()
     if previous_maximum:
         bar.setValue(previous_maximum)
     else:
-        viewport = page._scroll.viewport()
+        viewport = page._following_scroll.viewport()
         point = viewport.rect().center()
         event = QWheelEvent(
             QPointF(point), QPointF(viewport.mapToGlobal(point)), QPoint(), QPoint(0, -120),
@@ -154,6 +160,7 @@ def test_followed_live_discards_response_after_account_change(workspace, qtbot, 
     pool = follow._pool = Pool()
     workspace.show()
     workspace._show_workspace(1)
+    workspace._live_page.tabs.setCurrentIndex(1)
     follow.set_account(SimpleNamespace(auth_cookies={"SESSDATA": "old-fixture"}))
     pool.jobs[0].run()
     follow.set_account(SimpleNamespace(auth_cookies={"SESSDATA": "new-fixture"}))

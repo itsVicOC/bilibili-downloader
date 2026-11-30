@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QDesktopServices, QWheelEvent
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QPushButton
 
 from bilibili_downloader.core.daily_rankings import (
     RankedVideo,
@@ -15,9 +15,10 @@ from bilibili_downloader.core.daily_rankings import (
     RankingSnapshot,
 )
 from bilibili_downloader.core.models import VideoInfo, VideoPage
-from bilibili_downloader.gui.main_window import MainWindow
+from bilibili_downloader.gui.main_window import DISCOVER_WORKSPACE, MainWindow
 from bilibili_downloader.gui.resources import load_stylesheet
 from bilibili_downloader.gui.resources.theme import ThemeManager
+from bilibili_downloader.gui.settings_sections import SettingsSection
 from bilibili_downloader.gui.widgets import daily_rankings
 from bilibili_downloader.gui.widgets.discovery_cards import ThumbnailLoader
 from bilibili_downloader.utils.config import ConfigManager
@@ -27,27 +28,21 @@ from tests.test_workspaces import workspace as workspace
 
 
 @pytest.mark.parametrize("platform", ["darwin", "win32"])
-def test_sidebar_website_and_help_share_default_browser_action(platform, tmp_path, qtbot, monkeypatch):
+def test_about_website_and_help_share_default_browser_action(platform, tmp_path, qtbot, monkeypatch):
     window = MainWindow(ConfigManager(tmp_path / "config.json"), desktop_platform=platform, startup_paused=True)
     qtbot.addWidget(window)
     window._set_shell_enabled(True)
     window.resize(900, 640)
     window.show()
-    button = window._website_button
+    window._show_settings_tab(SettingsSection.ABOUT)
+    button = window._settings_page.findChild(QPushButton, "ProjectWebsite")
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
-    assert button.isVisible() and button.text() == ""
-    assert button.objectName() == window._settings_nav.objectName() == "NavButton"
-    assert button.toolTip() == button.accessibleName() == "BiliFlow 官网"
-    assert button.y() > window._settings_nav.y()
-    assert button.geometry().bottom() < window._mode_button.y()
-    assert not button.icon().isNull()
+    assert button.isVisible()
     button.setFocus()
     qtbot.keyClick(button, Qt.Key_Space)
     window._actions["website"].trigger()
     assert opened == ["https://1008.si/", "https://1008.si/"]
-    window.resize(1320, 800)
-    assert button.text() == "BiliFlow 官网"
 
 
 def test_packaged_build_exposes_both_following_views(qtbot, tmp_path, monkeypatch):
@@ -67,7 +62,7 @@ def test_packaged_build_exposes_both_following_views(qtbot, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("dark", [False, True])
-def test_video_workspace_loads_on_first_show_with_independent_actions(workspace, qtbot, qapp, monkeypatch, dark):
+def test_discover_loads_on_first_show_with_independent_actions(workspace, qtbot, qapp, monkeypatch, dark):
     videos = tuple(RankedVideo(bvid(n), "超长标题用于验证自动换行与省略" * 6, "作者", "123") for n in range(1, 11))
     fetches, parsed, opened = [], [], []
 
@@ -96,20 +91,25 @@ def test_video_workspace_loads_on_first_show_with_independent_actions(workspace,
     workspace._download_tabs.setCurrentIndex(1)
     workspace.show()
     assert fetches == []
-    workspace._download_tabs.setCurrentIndex(0)
+    workspace._show_workspace(DISCOVER_WORKSPACE)
     panel = workspace._ranking_panel
     pane = panel._panes["public"]
-    qtbot.waitUntil(lambda: len(pane.grid._widgets) == 3)
+    qtbot.waitUntil(lambda: len(pane.grid._widgets) == 2)
+    assert pane.grid._shape[0] == 2
     qapp.processEvents()
     assert pane.videos == videos
-    assert not pane.notice_bar.isVisible()
+    assert "北京时间" in pane.notice.text()
     assert fetches == ["video-ranking.json"]
-    viewport = workspace._workspace_scroll.viewport()
+    viewport = workspace._discover_scroll.viewport()
     row = pane.grid._widgets[0]
     qtbot.waitUntil(lambda: row.video_button.height() > row.cover.height())
     assert viewport.rect().contains(row.mapTo(viewport, row.rect().bottomRight()))
     assert row.video_button.rect().contains(row.cover.mapTo(row.video_button, row.cover.rect().bottomRight()))
-    assert viewport.rect().contains(workspace._resolve_btn.mapTo(viewport, workspace._resolve_btn.rect().topLeft()))
+    assert not workspace._resolve_btn.isVisible()
+    workspace.resize(1320, 860)
+    qtbot.waitUntil(lambda: pane.grid._shape[0] == 3)
+    workspace.resize(900, 640)
+    qtbot.waitUntil(lambda: pane.grid._shape[0] == 2)
     panel._tabs.setCurrentIndex(1)
     assert panel._panes["following"].login.isVisible() and not pane.isVisible()
     panel._tabs.setCurrentIndex(0)
@@ -123,11 +123,11 @@ def test_video_workspace_loads_on_first_show_with_independent_actions(workspace,
     def reveal_card():
         if not last.isVisible() or last.video_button.height() <= last.cover.height():
             return False
-        workspace._workspace_scroll.ensureWidgetVisible(last, 0, 4)
+        workspace._discover_scroll.ensureWidgetVisible(last, 0, 4)
         return viewport.rect().contains(QRect(last.mapTo(viewport, QPoint()), last.size()))
 
     qtbot.waitUntil(reveal_card)
-    scroll = workspace._workspace_scroll.verticalScrollBar()
+    scroll = workspace._discover_scroll.verticalScrollBar()
     position = scroll.value()
     for child in (last.cover, last.title):
         point = child.mapToGlobal(child.rect().center())
@@ -162,15 +162,13 @@ def test_video_workspace_loads_on_first_show_with_independent_actions(workspace,
     assert not panel.isVisible()
     assert workspace._task_repository.list_tasks() == []
     workspace._on_resolve_error("离线演示")
-    assert panel.isVisible()
+    assert not panel.isVisible()
     assert "离线演示" in workspace._resolve_notice.label.text()
+    workspace._show_workspace(DISCOVER_WORKSPACE)
+    assert panel.isVisible()
     qtbot.mouseClick(pane.grid._widgets[0].action_button, Qt.LeftButton)
     assert parsed == [videos[0].url] * 2 and not panel.isVisible()
     workspace._on_resolve_error("离线演示")
-    workspace._configuration.open()
-    assert not panel.isVisible()
-    workspace._configuration.done.click()
-    assert panel.isVisible()
     workspace._resolve_request_url = workspace._url_input.text()
     workspace._on_resolve_success(
         VideoInfo(bvid=videos[0].bvid, title=videos[0].title, pages=[VideoPage(cid=1, page=1)]),
@@ -180,8 +178,8 @@ def test_video_workspace_loads_on_first_show_with_independent_actions(workspace,
     assert workspace._download_btn.isEnabled()
     workspace._cover_check.setChecked(True)
     workspace._return_to_rankings.click()
-    assert workspace._url_input.text() == ""
-    assert panel.isVisible() and not workspace._download_btn.isEnabled() and workspace._cover_check.isChecked()
+    assert workspace._url_input.text() == videos[0].url
+    assert panel.isVisible() and workspace._cover_check.isChecked()
     assert fetches == ["video-ranking.json"]
 
 
@@ -203,14 +201,17 @@ def test_top_100_only_creates_the_first_screen_and_appends_on_scroll(workspace, 
     workspace.menuBar().show()
     workspace.resize(900, 640)
     workspace.show()
+    workspace._show_workspace(DISCOVER_WORKSPACE)
     grid = workspace._ranking_panel._panes["public"].grid
-    viewport = workspace._workspace_scroll.viewport()
-    scroll = workspace._workspace_scroll.verticalScrollBar()
-    qtbot.waitUntil(lambda: len(grid._widgets) == 3 and len(requested_covers) == 3)
+    viewport = workspace._discover_scroll.viewport()
+    scroll = workspace._discover_scroll.verticalScrollBar()
+    qtbot.waitUntil(lambda: bool(grid._widgets) and len(requested_covers) == len(grid._widgets))
     qapp.processEvents()
-    assert [widget.card.badge for widget in grid._widgets] == ["#1", "#2", "#3"]
-    assert requested_covers == {video.cover_url for video in videos[:3]}
     initial = tuple(grid._widgets)
+    first_screen = len(initial)
+    assert 0 < first_screen <= grid._screen_size(grid._columns(), initial=True) < 100
+    assert [widget.card.badge for widget in initial] == [f"#{n}" for n in range(1, first_screen + 1)]
+    assert requested_covers == {video.cover_url for video in videos[:first_screen]}
     # The first screen can fill the viewport without creating a scrollbar.
     end_of_first_screen = scroll.maximum()
     if end_of_first_screen:
@@ -222,8 +223,8 @@ def test_top_100_only_creates_the_first_screen_and_appends_on_scroll(workspace, 
             Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False,
         )
         qapp.sendEvent(viewport, event)
-    qtbot.waitUntil(lambda: len(grid._widgets) > 3 and scroll.maximum() > end_of_first_screen)
-    assert tuple(grid._widgets[:3]) == initial
+    qtbot.waitUntil(lambda: len(grid._widgets) > first_screen and scroll.maximum() > end_of_first_screen)
+    assert tuple(grid._widgets[:first_screen]) == initial
     assert scroll.value() == end_of_first_screen
     assert len(grid._widgets) < 100
     before = len(grid._widgets)
@@ -242,7 +243,7 @@ def test_top_100_only_creates_the_first_screen_and_appends_on_scroll(workspace, 
     assert len(fetches) == 1
 
 
-def test_stale_ranking_offers_retry_without_displaying_a_timestamp(qtbot, tmp_path, monkeypatch):
+def test_stale_ranking_offers_retry_with_timestamp(qtbot, tmp_path, monkeypatch):
     video = RankedVideo(bvid(1), "上次的作品", "作者", "123")
     prior = RankingSnapshot(TODAY, (video,))
     updated = RankingSnapshot(TODAY, (video,))
@@ -259,13 +260,10 @@ def test_stale_ranking_offers_retry_without_displaying_a_timestamp(qtbot, tmp_pa
     qtbot.waitUntil(lambda: "显示上次榜单" in pane.notice.text())
     assert pane.refresh.isEnabled() and pane.refresh.text() == "重试"
     assert pane.videos == (video,)
-    assert not any(
-        token in label.text()
-        for label in panel.findChildren(QLabel)
-        for token in ("北京时间", "获取于", prior.fetched_at.date().isoformat())
-    )
+    assert "北京时间" in pane.notice.text()
     pane.refresh.click()
-    qtbot.waitUntil(lambda: not pane.notice_bar.isVisible())
+    qtbot.waitUntil(lambda: not pane.refresh.isVisible())
+    assert "北京时间" in pane.notice.text()
     assert not pane.refresh.isVisible()
 
 
@@ -279,7 +277,8 @@ def test_ranked_card_actions_fit_enlarged_type(workspace, qtbot, qapp, monkeypat
     qapp.setStyleSheet(load_stylesheet(False, theme._font_scale * 1.5, theme._font_family))
     workspace.resize(900, 640)
     workspace.show()
-    scroll = workspace._workspace_scroll
+    workspace._show_workspace(DISCOVER_WORKSPACE)
+    scroll = workspace._discover_scroll
     viewport = scroll.viewport()
     grid = workspace._ranking_panel._panes["public"].grid
 
@@ -365,7 +364,7 @@ def test_following_ignores_in_flight_results_from_previous_account_and_day(qtbot
     assert pool.jobs[0].request.is_set()
     pool.jobs[1].run()
     qtbot.waitUntil(lambda: "没有可上榜的视频投稿" in pane.notice.text())
-    assert pane.notice.text() == "已读取的关注动态中没有可上榜的视频投稿。"
+    assert "已读取的关注动态中没有可上榜的视频投稿。" in pane.notice.text()
     assert pane.source is None and pane.refresh.text() == "刷新"
     assert not pane.videos
 

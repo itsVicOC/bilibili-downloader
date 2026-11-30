@@ -153,6 +153,35 @@ def test_live_quality_selection_and_cookie_boundary():
     assert seen[0].url.params["codec"] == "0"
 
 
+def test_live_av1_is_opt_in_and_limited_to_supported_containers():
+    requested = []
+
+    def respond(request):
+        if request.url.path.endswith("/nav"):
+            return httpx.Response(200, json=nav_payload())
+        requested.append(request.url.params["codec"])
+        payload = play_payload()
+        protocols = payload["data"]["playurl_info"]["playurl"]["stream"]
+        for protocol in protocols[:2]:
+            formats = protocol["format"]
+            avc = formats[0]["codec"][0]
+            formats[0]["codec"].append({**avc, "codec_name": "av1", "current_qn": 400})
+            if protocol["protocol_name"] == "http_hls":
+                formats.append({"format_name": "fmp4", "codec": [{**avc, "codec_name": "av01"}]})
+        return httpx.Response(200, json=payload)
+
+    client = BilibiliLiveClient(transport=httpx.MockTransport(respond))
+    try:
+        assert all(stream.codec == "avc" for stream in client.get_streams(3))
+        streams = client.get_streams(3, prefer_av1=True)
+    finally:
+        client.close()
+    assert requested == ["0", "0,1,2"]
+    assert [(stream.codec, stream.format) for stream in streams] == [
+        ("av1", "fmp4"), ("av1", "flv"), ("avc", "flv"), ("avc", "ts"),
+    ]
+
+
 def test_live_skips_bad_cdn_candidates_and_accepts_smtcdn():
     payload = play_payload()
     codec = payload["data"]["playurl_info"]["playurl"]["stream"][1]["format"][0]["codec"][0]
@@ -459,7 +488,9 @@ def service(tmp_path):
                 live_time=client_state["live_time"],
             )
 
-        def get_streams(self, *_args):
+        def get_streams(self, *_args, prefer_av1=False):
+            if prefer_av1 and "av1_streams" in client_state:
+                return client_state["av1_streams"]
             return [
                 LiveStream(
                     url="https://a.bilivideo.com/a?sign=secret",
@@ -647,6 +678,87 @@ def test_disconnect_refreshes_url_and_records_gap(service):
     )
     service.tick()
     assert runtime.session.gaps
+
+
+@pytest.mark.parametrize("legacy_engine", [True, False])
+def test_prefer_av1_falls_back_before_first_segment(service, legacy_engine):
+    av1 = LiveStream(url="https://a.bilivideo.com/av1", format="flv", codec="av1", quality=10000)
+    avc = LiveStream(url="https://a.bilivideo.com/avc", format="flv", quality=10000)
+    service.client_state["av1_streams"] = [av1, avc]
+    subscription = service.repository.subscriptions()[0]
+    service.command("room_settings", room_id=1, output_dir=subscription.output_dir,
+                    segment_seconds=subscription.segment_seconds, codec_preference="prefer_av1")
+    if not legacy_engine:
+        class Av1Backend(FakeBackend):
+            def supports_stream(self, stream):
+                return stream.format == "flv"
+
+        service._backend_factory = Av1Backend
+
+    runtime = connect(service)
+    if not legacy_engine:
+        assert runtime.backend.stream.codec == "av1"
+        runtime.backend.pending.append({"event": "error", "code": "unsupported_video_codec"})
+        runtime.backend.exit_code = 1
+        service.tick()
+        service.test_clock[0] = runtime.next_check
+        runtime = connect(service)
+    assert runtime.backend.stream.codec == runtime.session.codec == "avc"
+    assert "已使用 AVC" in runtime.detail
+    if legacy_engine:
+        assert "录制引擎缺少 AV1 支持" in runtime.detail
+    assert service.repository.subscriptions()[0].codec_preference == "prefer_av1"
+
+
+def test_av1_reconnect_waits_for_same_codec_after_first_segment(service):
+    class Av1Backend(FakeBackend):
+        def supports_stream(self, stream):
+            return stream.format in {"flv", "fmp4"}
+
+    av1 = LiveStream(url="https://a.bilivideo.com/av1", format="flv", codec="av1", quality=10000)
+    avc = LiveStream(url="https://a.bilivideo.com/avc", format="flv", quality=10000)
+    service._backend_factory = Av1Backend
+    service.client_state["av1_streams"] = [av1, avc]
+    subscription = service.repository.subscriptions()[0]
+    service.command("room_settings", room_id=1, output_dir=subscription.output_dir,
+                    segment_seconds=subscription.segment_seconds, codec_preference="prefer_av1")
+    runtime = connect(service)
+    runtime.backend.pending.append({"event": "segment_finalized", "path": str(runtime.backend.directory / "first.flv")})
+    runtime.backend.exit_code = 1
+    service.tick()
+    service.client_state["av1_streams"] = [avc]
+    service.test_clock[0] = runtime.next_check
+    runtime = connect(service)
+    assert runtime.backend is None
+    assert runtime.state == LiveState.RECONNECTING
+    assert "等待同编码线路" in runtime.detail
+    assert runtime.session.segments[0].codec == "av1"
+
+    service.client_state["av1_streams"] = [avc, av1.model_copy(update={"format": "fmp4"})]
+    service.test_clock[0] = runtime.next_check
+    runtime = connect(service)
+    assert runtime.backend.stream.codec == "av1"
+    assert runtime.backend.stream.format == "fmp4"
+    runtime.backend.pending.append({"event": "metrics", "bytes": 10})
+    service.tick()
+    assert runtime.session.gaps
+
+
+def test_changing_codec_preference_refreshes_an_already_queried_route(service):
+    class Av1Backend(FakeBackend):
+        def supports_stream(self, stream):
+            return stream.format == "flv"
+
+    av1 = LiveStream(url="https://a.bilivideo.com/av1", format="flv", codec="av1", quality=10000)
+    service._backend_factory = Av1Backend
+    service.client_state["av1_streams"] = [av1]
+    service.tick()
+    assert service._rooms[1].future is not None
+    subscription = service.repository.subscriptions()[0]
+    service.command("room_settings", room_id=1, output_dir=subscription.output_dir,
+                    segment_seconds=subscription.segment_seconds, codec_preference="prefer_av1")
+    runtime = connect(service)
+    assert runtime.backend.stream.codec == "av1"
 
 
 def test_unsupported_cdn_switches_routes_without_manual_start(service, monkeypatch):

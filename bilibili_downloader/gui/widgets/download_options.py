@@ -3,9 +3,11 @@
 from PySide6.QtCore import QEvent, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QGridLayout,
     QLayout,
+    QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -16,6 +18,58 @@ from bilibili_downloader.gui.widgets.background_readability import wallpaper_act
 from bilibili_downloader.gui.widgets.check_box import draw_check_indicator
 from bilibili_downloader.gui.widgets.components import palette
 from bilibili_downloader.gui.widgets.motion import StateTransition
+from bilibili_downloader.gui.widgets.responsive_actions import FlowLayout
+
+
+class StreamChoices(QWidget):
+    """Quick choices backed by the full stream selector."""
+
+    def __init__(self, combo, label, labels=None, limit=5):
+        super().__init__()
+        self.buttons = []
+        self._combo = combo
+        self._labels = labels or {}
+        self._limit = limit
+        self._choices = ()
+        self.setAccessibleName(label)
+        self._flow = FlowLayout(self)
+        self._flow.setSpacing(6)
+        self._group = QButtonGroup(self)
+        self._group.idClicked.connect(combo.setCurrentIndex)
+        combo.currentIndexChanged.connect(self.sync)
+
+    def minimumSizeHint(self):
+        return QSize(self._flow.minimumSize().width(), self._flow.sizeHint().height())
+
+    def sync(self, *_args):
+        combo = self._combo
+        choices = tuple((self._labels.get(combo.itemData(i), combo.itemText(i)), combo.itemText(i))
+                        for i in range(min(combo.count(), self._limit)))
+        if choices != self._choices:
+            self._choices = choices
+            while self._flow.count():
+                button = self._flow.takeAt(0).widget()
+                self._group.removeButton(button)
+                button.hide()
+                button.deleteLater()
+            self.buttons.clear()
+            for index, (label, full_label) in enumerate(choices):
+                button = QPushButton(label, self)
+                button.setObjectName("StreamChoice")
+                button.setToolTip(full_label)
+                button.setAccessibleName(full_label)
+                button.setFocusPolicy(Qt.StrongFocus)
+                button.setCheckable(True)
+                button.ensurePolished()
+                self._group.addButton(button, index)
+                self._flow.addWidget(button)
+                self.buttons.append(button)
+            self._flow.invalidate()
+            self.updateGeometry()
+        self._group.setExclusive(False)
+        for index, button in enumerate(self.buttons):
+            button.setChecked(index == combo.currentIndex())
+        self._group.setExclusive(True)
 
 
 class DownloadOptionCard(QCheckBox):

@@ -360,18 +360,26 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     QMainWindow, QDialog {{ background: {p.background}; }}
     QDialog#SettingsEditor[embedded="true"] {{ background: transparent; }}
     #Sidebar {{ background: transparent; border: none; }}
+    QFrame#SidebarDock {{ background: {p.control_fill}; border: 1px solid {p.card_border}; border-radius: {m.card_radius}px; }}
+    QFrame#SidebarDock #MascotCard {{ background: transparent; border: none; }}
+    QPushButton#ModeSegment {{ background: {p.surface}; border: 1px solid {p.card_border}; min-width: 20px; min-height: 26px; padding: 0; }}
+    QPushButton#ModeSegment:checked {{ background: {p.selection}; color: {p.active_text}; }}
+    QPushButton#ModeSegment:hover {{ border-color: {p.border_hover}; }}
+    QPushButton#ModeSegment[keyboardFocus="true"]:focus {{ border-color: {p.focus}; }}
+    QWidget#TaskMetric, QWidget#RecordingRate {{ background: {p.control_fill}; border-radius: {m.radius}px; }}
     QLabel#BrandTitle {{ font-size: 15pt; font-weight: 600; }}
     QLabel#PageTitle {{ font-size: {m.page_title_size}px; font-weight: 600; }}
     QLabel#DialogTitle {{ font-size: 18pt; font-weight: 600; }}
     QLabel#SectionTitle {{ font-size: 14px; font-weight: 600; }}
     QLabel#VideoTitle {{ font-size: 18px; font-weight: 600; }}
-    QLabel#RecordingSummary {{ font-size: 18px; font-weight: 600; }}
     #Panel[featured="true"] QLabel#VideoTitle {{ font-size: 20px; }}
     QLabel#FieldLabel {{ color: {p.muted}; font-size: 10.5pt; }}
     QLabel#Caption, QLabel#DialogCaption, QLabel#MetaLabel, QLabel#MutedLabel,
     QLabel#InfoChip {{ color: {p.muted}; font-size: 9pt; }}
     QLabel#HeroEyebrow {{ color: {p.muted}; font-size: 9pt; }}
     QLabel#HeroTitle {{ font-size: 12pt; font-weight: 600; }}
+    QPushButton#ProjectWebsite {{ background: {p.control_fill}; border-color: {p.card_border}; }}
+    QPushButton#ProjectWebsite:hover {{ background: {p.control_hover}; }}
     QToolBar#WorkspaceToolbar {{ background: transparent; border: none; padding: 0; spacing: 0; }}
     #WorkspaceHeaders {{ background: transparent; }}
     #PageHeader QPushButton {{ min-height: 30px; padding: 0 12px; background: transparent; border-color: transparent; }}
@@ -470,7 +478,7 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     QPushButton#SidebarAction:disabled {{ background: {p.control_fill}; color: {p.disabled}; border-color: {p.card_border}; }}
     QPushButton#SidebarAction[signedIn="true"] {{ text-align: center; padding: 0 10px; }}
     QPushButton#SidebarAction[compact="true"] {{ text-align: center; padding: 0; }}
-    QPushButton#GhostButton, QPushButton#TextButton, QPushButton#ActivityButton {{ background: transparent; border-color: transparent; color: {p.muted}; }}
+    QPushButton#GhostButton, QPushButton#TextButton, QPushButton#ActivityButton {{ background: {p.control_fill}; border-color: {p.card_border}; color: {p.muted}; }}
     QPushButton#TextButton:hover, QPushButton#GhostButton:hover, QPushButton#ActivityButton:hover {{ background: {p.control_hover}; color: {p.text}; }}
     QPushButton#DangerButton, QPushButton#TableDangerButton {{ color: {p.danger}; background: {p.danger_surface}; }}
     QPushButton#DangerButton:hover, QPushButton#TableDangerButton:hover {{ border-color: {p.danger_border}; }}
@@ -478,6 +486,7 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     QPushButton#DangerButton:disabled, QPushButton#TableDangerButton:disabled {{ color: {p.disabled}; background: {p.surface_raised}; }}
     QPushButton#TablePrimaryButton, QPushButton#TableSubtleButton, QPushButton#TableDangerButton, QPushButton#TableRemoveButton,
     QPushButton#ActivityButton {{ min-height: 30px; padding: 0 10px; font-size: 9pt; }}
+    QPushButton#ActivityButton {{ border-radius: 15px; }}
     QPushButton#TablePrimaryButton, QPushButton#TableSubtleButton {{ background: transparent; border-color: transparent; }}
     QPushButton#TablePrimaryButton:hover, QPushButton#TableSubtleButton:hover {{ background: {p.control_hover}; }}
     QPushButton#TableSubtleButton:pressed, QPushButton#TablePrimaryButton:pressed {{ background: {p.control_pressed}; }}
@@ -560,6 +569,14 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     QTableView[readingView="true"]::item, QTreeWidget[readingView="true"]::item {{
         border-bottom: 1px solid {translucent(p.text, TABLE_DIVIDER_OPACITY)};
     }}
+    QTableView#DownloadQueue::item {{
+        border-top: 2px solid transparent;
+        border-bottom: 2px solid transparent;
+        background-clip: padding;
+    }}
+    QTableView#DownloadQueue::item:!selected:!hover {{
+        background-color: {p.control_fill};
+    }}
     QProgressBar {{ min-height: 16px; max-height: 16px; border: none; border-radius: 5px; background: {p.surface_raised}; color: {p.text}; font-size: 9pt; text-align: center; }}
     QProgressBar::chunk {{ background: {p.accent}; border-radius: 5px; }}
     QProgressBar[captioned="true"] {{ min-height: 28px; max-height: 28px; background: transparent; }}
@@ -583,11 +600,11 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     QTabBar#WorkspaceTabBar {{ border: none; background: transparent; outline: none; }}
     QTabBar#WorkspaceTabBar::tab {{
         min-height: 30px; margin: 4px 2px; padding: 0 13px; border: 1px solid transparent;
-        border-radius: {m.radius}px; background: transparent; color: {p.muted}; font-weight: 400;
+        border-radius: {m.radius}px; background: {p.control_fill}; color: {p.muted}; font-weight: 400;
     }}
     QTabBar#WorkspaceTabBar::tab:hover:!selected {{ background: {p.control_hover}; color: {p.text}; }}
     QTabBar#WorkspaceTabBar::tab:selected {{
-        background: {p.selection}; color: {p.active_text}; font-weight: 600;
+        background: {p.selection}; color: {p.active_text}; font-weight: 600; border-color: {p.card_border};
     }}
     QWidget[customBackground="true"] QTabBar#WorkspaceTabBar::tab:!selected {{ background: transparent; color: {w.muted}; }}
     QWidget[customBackground="true"] QTabBar#WorkspaceTabBar::tab:hover:!selected {{ background: {p.control_hover}; color: {p.text}; }}
@@ -680,6 +697,17 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     QPushButton#OutputSecondaryButton:pressed {{ background: {p.control_pressed}; color: {p.text}; }}
     QPushButton#OutputSecondaryButton[keyboardFocus="true"]:focus {{ border-color: {p.focus}; }}
     QPushButton#OutputSecondaryButton:disabled {{ background: {p.control_fill}; color: {p.disabled}; border-color: {p.card_border}; }}
+    QPushButton#StreamChoice, QPushButton#MonitorSwitch {{
+        min-height: 28px; padding: 0 8px; border: 1px solid {p.control_border};
+        border-radius: {m.radius}px; background: {p.surface}; color: {p.text};
+    }}
+    QPushButton#MonitorSwitch {{ margin: 0 7px; border-radius: 14px; }}
+    QPushButton#StreamChoice:hover, QPushButton#MonitorSwitch:hover {{ background: {p.control_hover}; }}
+    QPushButton#StreamChoice:checked, QPushButton#MonitorSwitch:checked {{
+        background: {p.selection}; color: {p.active_text}; border-color: {p.accent}; font-weight: 600;
+    }}
+    QPushButton#StreamChoice:focus, QPushButton#MonitorSwitch:focus {{ border-color: {p.focus}; }}
+    QPushButton#StreamChoice:disabled, QPushButton#MonitorSwitch:disabled {{ color: {p.disabled}; border-color: {p.card_border}; }}
     QPushButton#OutputPrimaryButton {{
         min-height: 42px; padding: 0 14px; border: 1px solid transparent;
         background: {primary}; color: {primary_text}; font-weight: 600;

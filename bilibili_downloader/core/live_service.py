@@ -18,6 +18,7 @@ from bilibili_downloader.api.client import BilibiliAPIError
 from bilibili_downloader.api.live import BilibiliLiveClient, LiveAccessError
 from bilibili_downloader.core.errors import redact_sensitive_text, user_error_message
 from bilibili_downloader.core.live_models import (
+    LIVE_CODEC_LABELS,
     LIVE_STATE_LABELS,
     LiveExport,
     LiveSettings,
@@ -41,6 +42,7 @@ ENGINE_ERROR_MESSAGES = {
     "untrusted_media_url": "当前线路的媒体地址不符合支持范围，将自动切换其他线路",
     "encrypted_media_unsupported": "当前不支持加密直播流，已停止录制",
     "invalid_playlist": "直播播放列表无效，将重新获取地址",
+    "unsupported_video_codec": "线路实际编码与当前录制要求不符，将重新选择线路",
     "shutdown_timeout": "录制未能及时收尾；未封口文件已保留",
     "recorder_protocol_error": "录制引擎响应异常，请检查是否使用配套版本",
     "relay_bind_failed": "无法启动本机录制连接，请检查系统网络限制",
@@ -82,14 +84,15 @@ class _Runtime:
     qualities: list = field(default_factory=list)
     previous_interruption: RecordingSession | None = None
     stream: LiveStream | None = None
-    rejected_streams: set[tuple[str, str, str]] = field(default_factory=set)
+    rejected_streams: set[tuple[str, str, str, str]] = field(default_factory=set)
+    failed_av1_starts: set[tuple[str, str, str, str]] = field(default_factory=set)
 
 
 def _stream_key(stream):
     # Ignore expiring query signatures so a refreshed URL cannot loop forever
     # through the same unsupported CDN/format during one broadcast.
     url = urlparse(stream.url)
-    return stream.format, url.hostname or "", url.path
+    return stream.codec, stream.format, url.hostname or "", url.path
 
 
 class LiveService:
@@ -175,17 +178,18 @@ class LiveService:
             self._pool.shutdown(wait=False, cancel_futures=True)
         return self.stopped
 
-    def _query(self, room_id, quality, with_streams):
+    def _query(self, room_id, quality, with_streams, prefer_av1=False):
         client = self._client_factory(auth_cookies=dict(self._auth))
         try:
             room = client.get_status(room_id)
             if with_streams and room.live_status == 1:
                 room = client.refresh_metadata(room)
-            streams = (
-                client.get_streams(room_id, quality)
-                if with_streams and room.live_status == 1
-                else []
-            )
+            streams = []
+            if with_streams and room.live_status == 1:
+                if prefer_av1:
+                    streams = client.get_streams(room_id, quality, prefer_av1=True)
+                else:
+                    streams = client.get_streams(room_id, quality)
             return room, streams
         finally:
             client.close()
@@ -280,6 +284,8 @@ class LiveService:
                         runtime.subscription.room.room_id,
                         runtime.subscription.quality,
                         runtime.backend is None and not runtime.blocked,
+                        runtime.subscription.codec_preference == "prefer_av1"
+                        or bool(runtime.session and runtime.session.codec == "av1"),
                     )
                     runtime.next_check = now + 60 + random.uniform(-10, 10)
             except Exception as exc:
@@ -394,7 +400,7 @@ class LiveService:
                 elif action == "room_settings":
                     if runtime.backend or runtime.session:
                         raise ValueError(
-                            "请先停止本场并等待收尾，再修改房间目录与分段时长"
+                            "请先停止本场并等待收尾，再修改房间录制偏好"
                         )
                     if not args.get("output_dir", "").strip():
                         raise ValueError("请选择有效的录制保存目录")
@@ -406,9 +412,15 @@ class LiveService:
                             ),
                             "segment_seconds": args["segment_seconds"],
                             "output_dir_mode": args.get("output_dir_mode", "custom"),
+                            "codec_preference": args.get("codec_preference", runtime.subscription.codec_preference),
                         }
                     )
                     self.repository.save_subscription(updated)
+                    if updated.codec_preference != runtime.subscription.codec_preference:
+                        if runtime.future is not None:
+                            runtime.future.cancel()
+                            runtime.future = None
+                        runtime.next_check = self._clock()
                     runtime.subscription = updated
                     continue
                 self.repository.save_subscription(runtime.subscription)
@@ -503,6 +515,7 @@ class LiveService:
         old_room = runtime.subscription.room
         if room.broadcast_key != old_room.broadcast_key:
             runtime.rejected_streams.clear()
+            runtime.failed_av1_starts.clear()
         room.author = room.author or old_room.author
         room.title = room.title or old_room.title
         runtime.subscription.room = room
@@ -587,7 +600,10 @@ class LiveService:
             runtime.next_check = self._clock() + 10
             return
         if not streams:
-            raise RuntimeError("未获取到可用 AVC 直播流，将重新查询")
+            if (runtime.session and runtime.session.segments
+                    and runtime.session.room.broadcast_key == room.broadcast_key):
+                self._wait_for_session_codec(runtime)
+            raise RuntimeError("暂未获取到可录制的直播流，将重新查询")
         self._begin(runtime, streams)
 
     def _output_directory(self, runtime):
@@ -605,24 +621,57 @@ class LiveService:
         if self._disk_usage(directory).free < self.settings.minimum_free_bytes:
             raise OSError("磁盘剩余空间不足，已停止录制；释放空间后点击开始或开启监控")
 
+    def _wait_for_session_codec(self, runtime):
+        runtime.gap_start = runtime.gap_start or utc_now()
+        codec = LIVE_CODEC_LABELS.get(runtime.session.codec, runtime.session.codec)
+        raise RuntimeError(f"本场已保存 {codec} 片段，等待同编码线路恢复")
+
     def _begin(self, runtime, streams):
+        room = runtime.subscription.room
+        if runtime.session and runtime.session.room.broadcast_key != room.broadcast_key:
+            self._finish(runtime, "completed")
+        locked = runtime.session.codec if runtime.session and runtime.session.segments else None
+        prefer_av1 = runtime.subscription.codec_preference == "prefer_av1"
+        allowed = {locked} if locked else {"avc", "av1"} if prefer_av1 else {"avc"}
         streams = [
             stream
             for stream in streams
             if _stream_key(stream) not in runtime.rejected_streams
+            and stream.codec in allowed
         ]
+        if not streams and locked:
+            self._wait_for_session_codec(runtime)
         if not streams:
             raise _UnsupportedStreamsError(
                 "本场直播的可用线路均不受支持；可更新应用后重试，下次开播仍会自动尝试"
             )
-        room = runtime.subscription.room
-        if runtime.session and runtime.session.room.broadcast_key != room.broadcast_key:
-            self._finish(runtime, "completed")
         self._ensure_space(runtime)
         runtime.state = LiveState.PREPARING
+        backend = self._backend_factory(self.settings.recorder_path)
+        av1 = [stream for stream in streams if stream.codec == "av1"]
+        supports = getattr(backend, "supports_stream", None)
+        supports_codec = getattr(backend, "supports_codec", None)
+        supports_av1 = supports_codec("av1") if supports_codec else supports is not None
+        supported_av1 = [stream for stream in av1 if supports and supports(stream)]
+        fallback = ""
+        if locked == "av1":
+            if not supported_av1:
+                # Keep the recording open for reconnect with a compatible engine.
+                self._wait_for_session_codec(runtime)
+            streams = supported_av1
+        elif prefer_av1 and not locked:
+            usable_av1 = [stream for stream in supported_av1 if _stream_key(stream) not in runtime.failed_av1_starts]
+            if usable_av1:
+                streams = usable_av1
+            else:
+                streams = [stream for stream in streams if stream.codec == "avc"]
+                reason = "AV1 线路暂不可用" if supports_av1 else "录制引擎缺少 AV1 支持"
+                fallback = f"{reason}，已使用 AVC"
+                if not streams:
+                    runtime.failed_av1_starts.clear()
+                    raise RuntimeError(f"{reason}，暂未获取到可用的 AVC 线路")
         stream = streams[runtime.retries % len(streams)]
         runtime.qualities = [q.model_dump() for q in stream.qualities]
-        backend = self._backend_factory(self.settings.recorder_path)
         if runtime.session is None:
             identity = uuid.uuid4().hex
             stamp = utc_now().replace(":", "-")
@@ -659,8 +708,9 @@ class LiveService:
         session = runtime.session
         session.quality, session.quality_label = stream.quality, stream.quality_label
         session.codec, session.format = stream.codec, stream.format
-        if stream.warning and stream.warning not in session.warnings:
-            session.warnings.append(stream.warning)
+        for warning in (stream.warning, fallback):
+            if warning and warning not in session.warnings:
+                session.warnings.append(warning)
         runtime.attempts += 1
         directory = Path(session.directory) / f"attempt_{runtime.attempts:04d}"
         directory.mkdir(exist_ok=False)
@@ -679,10 +729,8 @@ class LiveService:
         runtime.base_duration = sum(s.duration for s in session.segments)
         runtime.last_media_at = self._clock()
         runtime.state = LiveState.RECORDING
-        runtime.detail = (
-            stream.warning
-            or f"{stream.quality_label} · AVC/AAC · {stream.format.upper()}"
-        )
+        codec_label = LIVE_CODEC_LABELS.get(stream.codec, stream.codec)
+        runtime.detail = " · ".join(filter(None, (stream.quality_label, codec_label, stream.format.upper(), fallback, stream.warning)))
 
     def _drain(self, runtime):
         backend = runtime.backend
@@ -746,6 +794,10 @@ class LiveService:
                 if code == "untrusted_media_url" and runtime.stream:
                     runtime.rejected_streams.add(_stream_key(runtime.stream))
                     runtime.backend.stop()
+                if code in {"media_open_failed", "media_processing_failed", "unsupported_video_codec"}:
+                    if (runtime.stream and runtime.stream.codec == "av1"
+                            and runtime.session and not runtime.session.segments):
+                        runtime.failed_av1_starts.add(_stream_key(runtime.stream))
                 if code in {
                     "encrypted_media_unsupported",
                     "output_directory_not_empty",
@@ -767,6 +819,10 @@ class LiveService:
             return
         runtime.backend = None
         runtime.speed = 0
+        if (not runtime.stop_reason and runtime.stream and runtime.stream.codec == "av1"
+                and runtime.session and not runtime.session.segments
+                and self._clock() >= runtime.cooldown_until):
+            runtime.failed_av1_starts.add(_stream_key(runtime.stream))
         if self._clock() < runtime.cooldown_until:
             runtime.detail = "请求被限流，冷却至少 5 分钟后重试"
         if exit_code != 0 and runtime.session:
@@ -811,6 +867,7 @@ class LiveService:
             self.repository.save_session(session)
             runtime.session = None
         runtime.gap_start = ""
+        runtime.failed_av1_starts.clear()
         runtime.attempt_bytes = runtime.attempt_duration = runtime.speed = 0
         runtime.base_bytes = runtime.base_duration = 0
         runtime.retries = 0
@@ -875,6 +932,7 @@ class LiveService:
                     "state_label": LIVE_STATE_LABELS[runtime.state],
                     "detail": runtime.detail,
                     "active": runtime.backend is not None,
+                    "session_id": session.id if session else "",
                     "speed": runtime.speed,
                     "size": max(
                         session.total_size, runtime.base_bytes + runtime.attempt_bytes
@@ -891,6 +949,10 @@ class LiveService:
                     "attempt_duration": runtime.attempt_duration,
                     "qualities": runtime.qualities,
                     "quality": runtime.subscription.quality,
+                    "codec_preference": runtime.subscription.codec_preference,
+                    "codec": session.codec if session else "",
+                    "format": session.format if session else "",
+                    "finalized_segments": len(session.segments) if session else 0,
                 }
             )
             snapshots[-1].update(

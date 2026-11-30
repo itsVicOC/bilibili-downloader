@@ -16,6 +16,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QFont,
     QIcon,
     QPainter,
     QPainterPath,
@@ -104,6 +105,13 @@ def palette(widget=None):
     if widget is not None and wallpaper_active(widget):
         return wallpaper_palette(colors, dark, clear=not widget.property("readingView"))
     return colors
+
+
+def tabular_font(font):
+    font = QFont(font)
+    if hasattr(font, "setFeature"):
+        font.setFeature(QFont.Tag.fromString("tnum"), 1)
+    return font
 
 
 def line_icon(name, color=None, size=24):

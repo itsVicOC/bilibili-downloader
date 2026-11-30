@@ -19,6 +19,24 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
+def generate_av1(root, ffmpeg):
+    base = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+    subprocess.run([
+        *base, "-i", str(root / "sample.mp4"), "-c:v", "libsvtav1",
+        "-preset", "12", "-g", "50", "-c:a", "copy", str(root / "av1.mp4"),
+    ], check=True)
+    subprocess.run([
+        *base, "-i", str(root / "av1.mp4"), "-c", "copy", str(root / "av1.flv"),
+    ], check=True)
+    directory = root / "av1-fmp4"
+    directory.mkdir()
+    subprocess.run([
+        *base, "-i", str(root / "av1.mp4"), "-c", "copy", "-f", "hls",
+        "-hls_time", "2", "-hls_list_size", "0", "-hls_segment_type", "fmp4",
+        "index.m3u8",
+    ], cwd=directory, check=True)
+
+
 def generate(root, ffmpeg):
     executable = shutil.which(ffmpeg)
     if executable is None:
@@ -205,7 +223,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def run_recording(
-    binary, url, directory, format_name, stop_mode=None, expected_error=None
+    binary, url, directory, format_name, stop_mode=None, expected_error=None, *, codec="avc"
 ):
     process = subprocess.Popen(
         [str(binary)],
@@ -230,6 +248,7 @@ def run_recording(
                     "url": url,
                     "output_dir": str(directory),
                     "format": format_name,
+                    **({"codec": codec} if codec != "avc" else {}),
                     "segment_seconds": 2,
                 }
             )
@@ -313,6 +332,7 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
+    parser.add_argument("--av1", action="store_true", help="Include AV1/AAC fixtures (requires libsvtav1)")
     parser.add_argument(
         "--remux-ffmpeg", help="Test the bundled minimal FFmpeg for MP4 export"
     )
@@ -322,6 +342,7 @@ def main():
         help="Keep generated fixtures and recordings for inspection",
     )
     args = parser.parse_args()
+    remux_ffmpeg = args.remux_ffmpeg or shutil.which(args.ffmpeg)
     with (
         nullcontext(args.work_dir)
         if args.work_dir
@@ -330,6 +351,8 @@ def main():
         root = Path(temporary).resolve()
         root.mkdir(parents=True, exist_ok=True)
         generate(root, args.ffmpeg)
+        if args.av1:
+            generate_av1(root, args.ffmpeg)
         print(
             subprocess.check_output([args.ffmpeg, "-version"]).decode().splitlines()[0],
             flush=True,
@@ -352,6 +375,11 @@ def main():
         thread.start()
         base = f"http://127.0.0.1:{server.server_port}"
         try:
+            if args.av1:
+                run_recording(
+                    args.binary.resolve(), f"{base}/av1.flv?fixture-secret", root / "av1-wrong-codec",
+                    "flv", expected_error="unsupported_video_codec",
+                )
             for name, error in (
                 ("encrypted", "encrypted_media_unsupported"),
                 ("external", "untrusted_media_url"),
@@ -367,16 +395,21 @@ def main():
                     f"PASS {name}: refused before media access, no signed URL in events",
                     flush=True,
                 )
-            for name, format_name in (
-                ("sample.flv", "flv"),
-                ("mpegts/index.m3u8", "ts"),
-                ("fmp4/index.m3u8", "fmp4"),
-            ):
+            cases = [
+                ("sample.flv", "flv", "avc"),
+                ("mpegts/index.m3u8", "ts", "avc"),
+                ("fmp4/index.m3u8", "fmp4", "avc"),
+            ]
+            if args.av1:
+                cases.extend([("av1.flv", "flv", "av1"), ("av1-fmp4/index.m3u8", "fmp4", "av1")])
+            for name, format_name, codec in cases:
+                label = f"{codec}-{format_name}"
                 segments = run_recording(
                     args.binary.resolve(),
                     f"{base}/{name}",
-                    root / f"out-{format_name}",
+                    root / f"out-{label}",
                     format_name,
+                    codec=codec,
                 )
                 duration = 0
                 packets = {"video": 0, "audio": 0}
@@ -384,12 +417,12 @@ def main():
                     path = Path(segment["path"])
                     info = probe(path, args.ffprobe)
                     assert {s["codec_name"] for s in info["streams"]} >= {
-                        "h264",
+                        "av1" if codec == "av1" else "h264",
                         "aac",
                     }, info
                     for stream in info["streams"]:
                         packets[stream["codec_type"]] += int(stream["nb_read_packets"])
-                    mp4 = root / f"export-{format_name}-{index}.mp4"
+                    mp4 = root / f"export-{label}-{index}.mp4"
                     subprocess.run(
                         [
                             args.remux_ffmpeg or args.ffmpeg,
@@ -427,7 +460,7 @@ def main():
                         s["nb_read_packets"] for s in exported["streams"]
                     ], (info, exported)
                     duration += float(exported["format"]["duration"])
-                reference = probe(root / "sample.mp4", args.ffprobe)
+                reference = probe(root / ("av1.mp4" if codec == "av1" else "sample.mp4"), args.ffprobe)
                 expected = {
                     s["codec_type"]: int(s["nb_read_packets"])
                     for s in reference["streams"]
@@ -437,20 +470,39 @@ def main():
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
                 from bilibili_downloader.core.ffmpeg import FFmpegManager
 
-                combined = root / f"combined-{format_name}.mp4"
+                combined = root / f"combined-{label}.mp4"
                 ok, message = FFmpegManager.merge_live_segments(
-                    [Path(s["path"]) for s in segments], combined,
-                    args.remux_ffmpeg or args.ffmpeg,
+                    [Path(s["path"]) for s in segments], combined, remux_ffmpeg,
                 )
                 assert ok, message
                 combined_info = probe(combined, args.ffprobe)
                 assert {s["codec_type"]: int(s["nb_read_packets"])
                         for s in combined_info["streams"]} == expected, combined_info
                 assert abs(float(combined_info["format"]["duration"]) - duration) < 0.3, combined_info
+                subprocess.run([args.ffmpeg, "-v", "error", "-xerror", "-i", str(combined),
+                                "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], check=True)
                 print(
-                    f"PASS {format_name}: {len(segments)} playable segments, {duration:.2f}s; MP4 exports verified",
+                    f"PASS {label}: {len(segments)} playable segments, {duration:.2f}s; MP4 exports verified",
                     flush=True,
                 )
+                if codec == "av1":
+                    resumed = run_recording(
+                        args.binary.resolve(), f"{base}/{name}?attempt=2",
+                        root / f"resumed-{label}", format_name, codec=codec,
+                    )
+                    joined = root / f"reconnected-{label}.mp4"
+                    ok, message = FFmpegManager.merge_live_segments(
+                        [Path(s["path"]) for s in (*segments, *resumed)], joined, remux_ffmpeg,
+                    )
+                    assert ok, message
+                    info = probe(joined, args.ffprobe)
+                    assert {s["codec_name"] for s in info["streams"]} == {"av1", "aac"}, info
+                    assert {s["codec_type"]: int(s["nb_read_packets"])
+                            for s in info["streams"]} == {key: n * 2 for key, n in expected.items()}, info
+                    assert abs(float(info["format"]["duration"]) - 2 * duration) < 0.3, info
+                    subprocess.run([args.ffmpeg, "-v", "error", "-xerror", "-i", str(joined),
+                                    "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], check=True)
+                    print(f"PASS {label}: two attempts merged and fully decoded", flush=True)
             for mode in ("stop", "parent-eof"):
                 segments = run_recording(
                     args.binary.resolve(),

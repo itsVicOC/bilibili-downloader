@@ -160,6 +160,7 @@ class SettingsDialog(AppDialog):
     update_channel_changed = Signal()
     dirty_changed = Signal(bool)
     appearance_mode_requested = Signal(str)
+    website_requested = Signal()
 
     def __init__(self, settings: AppSettings, parent=None, embedded=False, background_store=None, *, desktop_platform=None):
         super().__init__(parent)
@@ -501,6 +502,10 @@ class SettingsDialog(AppDialog):
         release_page.clicked.connect(self.update_page_requested.emit)
         update_card.body.addWidget(release_page, alignment=Qt.AlignLeft)
         updates.addWidget(update_card)
+        website = QPushButton("访问 BiliFlow 官网")
+        website.setObjectName("ProjectWebsite")
+        website.clicked.connect(self.website_requested.emit)
+        identity.body.addWidget(website, alignment=Qt.AlignLeft)
         updates.addWidget(identity)
         appearance.setSpacing(12)
         mode_card = SectionCard()
@@ -557,6 +562,11 @@ class SettingsDialog(AppDialog):
         appearance.insertWidget(0, mode_card)
         glass = SectionCard()
         self._glass_card = glass
+        protect = CheckBox("高可读玻璃")
+        protect.setToolTip("加深壁纸上文字区域的底色，保存后应用到所有工作区。")
+        self._controls["appearance.high_readability_glass"] = protect
+        protect.toggled.connect(self._sync_workspace_preview)
+        glass.body.addWidget(protect)
         self._preview_workspace = ComboBox()
         self._preview_workspace.setAccessibleName("外观预览工作区")
         self._preview_pickers = QStackedWidget()
@@ -643,6 +653,7 @@ class SettingsDialog(AppDialog):
         preview.visibility = picker.visibility
         preview.builtin = builtin_background(picker.reference) is not None
         preview.pixel_art = picker.preview.pixel_art
+        preview.high_readability = self._controls["appearance.high_readability_glass"].isChecked()
         preview.viewport_size = self.window().size()
         preview.update()
 
@@ -665,6 +676,7 @@ class SettingsDialog(AppDialog):
         preview.setAccessibleName(source.accessibleName())
         preview.viewport_size = QSize(source.viewport_size)
         preview.glass_blur = source.glass_blur
+        preview.high_readability = source.high_readability
         preview.is_dark = source.is_dark
         dialog.body.addWidget(preview, 1)
         screen = self.screen().availableGeometry()

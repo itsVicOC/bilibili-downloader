@@ -145,6 +145,7 @@ class WorkspacePreview(QWidget):
         self.original = False
         self._glass = GlassBackdrop()
         self.glass_blur = DEFAULT_GLASS_BLUR
+        self.high_readability = True
         self.setMinimumSize(320, 200)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
@@ -193,6 +194,7 @@ class WorkspacePreview(QWidget):
             key, self.viewport_size,
             lambda p, r: paint_workspace_background(p, r, self.pixmap, dark, self.theme_id, visible, builtin=self.builtin, pixel_art=self.pixel_art),
             dark, colors, self.glass_blur, ambient=self.pixmap.isNull(),
+            protected=self.high_readability,
         )
         metrics = UI_METRICS
         compact_sidebar = width < metrics.sidebar_breakpoint
@@ -255,7 +257,7 @@ class WorkspacePreview(QWidget):
             painter.setPen(QColor((p.primary_text or p.accent_text) if primary else p.text))
             painter.drawText(rect.adjusted(12, 0, -8, 0), Qt.AlignVCenter, value)
 
-        def table(rect, headers, rows):
+        def table(rect, headers, rows, *, cards=False):
             self._glass.paint_reading(painter, rect, rect, clear_below=rect.top() + 48 + len(rows) * 56)
             inset = metrics.surface_inset
             rect = rect.adjusted(inset, inset, -inset, -inset)
@@ -269,10 +271,15 @@ class WorkspacePreview(QWidget):
                 text(QRectF(rect.left() + column * cell + 12, rect.top(), cell - 24, 40), label, muted=True, protected=False)
             for row, values in enumerate(rows):
                 row_rect = QRectF(rect.left(), rect.top() + 40 + row * 56, rect.width(), 56)
-                divider = QColor(p.text)
-                divider.setAlpha(TABLE_DIVIDER_OPACITY)
-                painter.setPen(divider)
-                painter.drawLine(row_rect.bottomLeft(), row_rect.bottomRight())
+                if cards:
+                    painter.setPen(Qt.NoPen)
+                    painter.setBrush(QColor(p.control_fill))
+                    painter.drawRoundedRect(row_rect.adjusted(0, 0, 0, -4), metrics.small_radius, metrics.small_radius)
+                else:
+                    divider = QColor(p.text)
+                    divider.setAlpha(TABLE_DIVIDER_OPACITY)
+                    painter.setPen(divider)
+                    painter.drawLine(row_rect.bottomLeft(), row_rect.bottomRight())
                 for column, label in enumerate(values):
                     value = QRectF(rect.left() + column * cell + 12, row_rect.top(), cell - 24, 56)
                     if headers[column] == "进度":
@@ -330,7 +337,8 @@ class WorkspacePreview(QWidget):
                               336 if wide else inner.width(), 552 if wide else 340)
             card(settings)
             text(QRectF(settings.left() + padding, settings.top() + padding, settings.width() - padding * 2, 28), "下载设置", bold=True)
-            for i, (label, value) in enumerate((("分 P", "全部 2 P"), ("输出类型", "视频 / MP4"), ("画质", "1080P"))):
+            for i, (label, value) in enumerate((("分 P", "全部 2 P"), ("输出类型", "视频 / MP4"),
+                                                ("画质", "1080P"), ("视频编码", "HEVC"))):
                 columns = 1 if wide or settings.width() < 550 else 2
                 field_width = (settings.width() - padding * 2 - gap * (columns - 1)) / columns
                 x = settings.left() + padding + (i % columns) * (field_width + gap)
@@ -356,18 +364,20 @@ class WorkspacePreview(QWidget):
             right = QRectF(left.right() + gap if wide else inner.left(), top if wide else left.bottom() + gap,
                            inner.width() - left_width - gap if wide else inner.width(), 304)
             card(right, outline=False)
-            for i, value in enumerate(("房间详情 · 城市漫游", "录制中 · 43:12 · 128 MB", "保存位置：~/Videos/BiliFlow", "下次拉流 · 当前最高画质", "✓ 自动监控并录制")):
+            for i, value in enumerate(("房间详情 · 城市漫游", "最近 30 秒写入速率 · 1.2 MB/s",
+                                       "00:43:12 · 2.31 GB · AV1 / FLV",
+                                       "自动监控 · 开启", "保存目录 ~/Videos/BiliFlow")):
                 text(QRectF(right.left() + padding, right.top() + padding + i * 44, right.width() - padding * 2, 40), value, bold=i == 0)
             control(QRectF(right.right() - 132, right.bottom() - 54, 116, 40), "停止本场")
         elif self.workspace == "tasks":
-            tabs(inner.left(), top, ("下载队列", "当前录制", "录制历史", "下载文件"))
+            tabs(inner.left(), top, ("下载队列", "当前录制", "下载文件"))
             tools = QRectF(inner.left(), top + 50, inner.width(), 44)
             control(QRectF(tools.left(), tools.top(), min(256, tools.width() - 218), 40), "搜索任务")
-            text(QRectF(tools.right() - 202, tools.top(), 202, 40), "全部状态    暂停    继续    更多", protected=True)
+            control(QRectF(tools.right() - 148, tools.top(), 148, 40), "全部任务")
             docked = inner.width() >= metrics.queue_detail_breakpoint
             list_width = inner.width() - metrics.queue_detail_width - metrics.queue_detail_gap if docked else inner.width()
             task_table = QRectF(inner.left(), top + 106, list_width, max(200, inner.height() - 224))
-            table(task_table, ("作品", "规格", "进度", "状态", "操作"), (("城市夜航", "4K · HEVC", "68%", "下载中", "暂停"), ("晨光抵达", "1080P · AVC", "32%", "已暂停", "继续"), ("创作幕后", "FLAC", "100%", "完成", "打开目录")))
+            table(task_table, ("作品", "规格", "进度", "状态", "操作"), (("城市夜航", "4K · HEVC", "68%", "下载中", "暂停"), ("晨光抵达", "1080P · AVC", "32%", "已暂停", "继续"), ("创作幕后", "FLAC", "100%", "完成", "打开目录")), cards=True)
             summary = QRectF(task_table.right() + metrics.queue_detail_gap if docked else inner.left(),
                              task_table.top() if docked else task_table.bottom() + gap,
                              metrics.queue_detail_width if docked else inner.width(),

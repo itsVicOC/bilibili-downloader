@@ -2,6 +2,7 @@ mod relay;
 
 use flv_fix::{FlvPipeline, FlvPipelineConfig, FlvWriter, FlvWriterConfig};
 use futures::{Stream, StreamExt};
+use hls::{HlsData, M4sData};
 use hls_fix::{HlsPipeline, HlsPipelineConfig, HlsWriter, HlsWriterConfig};
 use mesio_engine::{
     DownloadRequest, DownloaderConfig, FlvProtocolBuilder, HlsProtocolBuilder, MesioConfig,
@@ -18,22 +19,57 @@ use std::{
     io::{BufRead, Read, Write},
     path::PathBuf,
     pin::Pin,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
 const PROTOCOL: u32 = 1;
 const ENGINE_REVISION: &str = "1897d736a4560f267700d7c4c1cf02dffc3c4c56";
 
-fn validate_flv(item: flv::FlvData) -> Result<flv::FlvData, PipelineError> {
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum VideoCodec {
+    #[default]
+    Avc,
+    Av1,
+}
+
+fn validate_flv(item: flv::FlvData, video: VideoCodec) -> Result<flv::FlvData, PipelineError> {
     if let flv::FlvData::Tag(tag) = &item {
         let codec = tag.classification().codec;
+        let expected = match video {
+            VideoCodec::Avc => flv::CodecKind::Avc,
+            VideoCodec::Av1 => flv::CodecKind::Av1,
+        };
+        // Enhanced AV1 color metadata is a VideoInfo frame, with no media
+        // codec classification in the upstream parser.
+        let av1_metadata = video == VideoCodec::Av1 && tag.data().starts_with(b"\xd4av01");
         if tag.is_filtered()
-            || (tag.is_video_tag() && codec != Some(flv::CodecKind::Avc))
+            || (tag.is_video_tag() && codec != Some(expected) && !av1_metadata)
             || (tag.is_audio_tag() && codec != Some(flv::CodecKind::Aac))
         {
             return Err(PipelineError::Strategy(Box::new(std::io::Error::other(
                 "encrypted_or_unsupported_flv",
+            ))));
+        }
+    }
+    Ok(item)
+}
+
+fn validate_fmp4(item: HlsData, video: VideoCodec) -> Result<HlsData, PipelineError> {
+    if let HlsData::M4sData(M4sData::InitSegment(init)) = &item {
+        let info = mp4::isobmff::parse_init_segment(&init.data);
+        let matches = match video {
+            VideoCodec::Avc => info.has_h264 && !info.has_av1,
+            VideoCodec::Av1 => info.has_av1 && !info.has_h264,
+        };
+        if !matches || info.has_h265 || info.has_ac3 {
+            return Err(PipelineError::Strategy(Box::new(std::io::Error::other(
+                "unsupported_fmp4_codec",
             ))));
         }
     }
@@ -48,6 +84,8 @@ struct Start {
     url: String,
     output_dir: PathBuf,
     format: String,
+    #[serde(default)]
+    codec: VideoCodec,
     segment_seconds: u32,
 }
 
@@ -179,6 +217,7 @@ async fn record(
         || start.command != "start"
         || !(1..=86400).contains(&start.segment_seconds)
         || !["flv", "ts", "fmp4"].contains(&start.format.as_str())
+        || (start.codec == VideoCodec::Av1 && start.format == "ts")
         || !start.output_dir.is_absolute()
     {
         return Err("invalid_start".into());
@@ -220,6 +259,8 @@ async fn record(
         .map_err(|_| "invalid_media_url")?
         .with_cancel(token.clone());
     events.send(json!({"event":"started"}));
+    let rejected_codec = Arc::new(AtomicBool::new(false));
+    let codec = start.codec;
     let result = async {
         if start.format == "flv" {
             let session = downloader
@@ -231,9 +272,12 @@ async fn record(
                 base_name: "part_%i".into(),
             });
             callbacks!(writer, events);
-            let stream = session.items.map(|r| {
-                r.map_err(|e| PipelineError::Strategy(Box::new(e)))
-                    .and_then(validate_flv)
+            let rejected = Arc::clone(&rejected_codec);
+            let stream = session.items.map(move |r| {
+                let item = r.map_err(|e| PipelineError::Strategy(Box::new(e)))?;
+                validate_flv(item, codec).inspect_err(|_| {
+                    rejected.store(true, Ordering::Relaxed);
+                })
             });
             process::<FlvPipeline, _>(
                 Box::pin(stream),
@@ -279,9 +323,18 @@ async fn record(
                 max_file_size: None,
             });
             callbacks!(writer, events);
-            let stream = session
-                .items
-                .map(|r| r.map_err(|e| PipelineError::Strategy(Box::new(e))));
+            let fmp4 = start.format == "fmp4";
+            let rejected = Arc::clone(&rejected_codec);
+            let stream = session.items.map(move |r| {
+                let item = r.map_err(|e| PipelineError::Strategy(Box::new(e)))?;
+                if fmp4 {
+                    validate_fmp4(item, codec).inspect_err(|_| {
+                        rejected.store(true, Ordering::Relaxed);
+                    })
+                } else {
+                    Ok(item)
+                }
+            });
             process::<HlsPipeline, _>(
                 Box::pin(stream),
                 &common,
@@ -295,12 +348,18 @@ async fn record(
     .await;
     events.flush_segment();
     relay_task.abort();
-    result
+    if rejected_codec.load(Ordering::Relaxed) {
+        Err("unsupported_video_codec".into())
+    } else {
+        result
+    }
 }
 
 fn ready() -> Value {
     json!({"event":"ready", "name":"biliflow-recorder", "version":env!("CARGO_PKG_VERSION"),
-    "engine_revision":ENGINE_REVISION, "formats":["flv","ts","fmp4"], "test_fixtures":cfg!(feature="test-fixtures")})
+    "engine_revision":ENGINE_REVISION, "formats":["flv","ts","fmp4"],
+    "video_codecs":{"flv":["avc","av1"],"ts":["avc"],"fmp4":["avc","av1"]},
+    "test_fixtures":cfg!(feature="test-fixtures")})
 }
 
 #[tokio::main]
@@ -372,8 +431,21 @@ mod tests {
     #[test]
     fn rejects_filtered_and_non_avc_flv_tags() {
         let tag = flv::FlvTag::new(0, 0, flv::FlvTagType::Video, true, vec![0x17, 0].into());
-        assert!(validate_flv(flv::FlvData::Tag(tag)).is_err());
+        assert!(validate_flv(flv::FlvData::Tag(tag), VideoCodec::Avc).is_err());
         let tag = flv::FlvTag::new(0, 0, flv::FlvTagType::Video, false, vec![0x1c, 0].into());
-        assert!(validate_flv(flv::FlvData::Tag(tag)).is_err());
+        assert!(validate_flv(flv::FlvData::Tag(tag), VideoCodec::Avc).is_err());
+    }
+
+    #[test]
+    fn av1_flv_tags_match_only_av1_recordings() {
+        let tag = flv::FlvTag::new(
+            0,
+            0,
+            flv::FlvTagType::Video,
+            false,
+            Vec::from(b"\x90av01\x81\r\x0c\0").into(),
+        );
+        assert!(validate_flv(flv::FlvData::Tag(tag.clone()), VideoCodec::Av1).is_ok());
+        assert!(validate_flv(flv::FlvData::Tag(tag), VideoCodec::Avc).is_err());
     }
 }

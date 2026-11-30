@@ -2,7 +2,7 @@
 
 import re
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -15,7 +15,11 @@ from PySide6.QtWidgets import (
 )
 
 from bilibili_downloader.gui.dialogs.workflow import WorkflowDialog
-from bilibili_downloader.gui.widgets.components import CollapsibleSection, EmptyState
+from bilibili_downloader.gui.widgets.components import (
+    CollapsibleSection,
+    EmptyState,
+    SectionCard,
+)
 from bilibili_downloader.gui.widgets.row_hover import RowHoverTable
 from bilibili_downloader.gui.widgets.selection import SelectionBar, TableSelection
 
@@ -36,6 +40,88 @@ def parse_page_range(text, maximum):
     return result
 
 
+def _page_table():
+    table = RowHoverTable(0, 2)
+    table.setAccessibleName("分 P 列表")
+    table.setHorizontalHeaderLabels(["分 P", "时长"])
+    table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+    table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Fixed)
+    table.setColumnWidth(1, 80)
+    table.verticalHeader().hide()
+    table.verticalHeader().setDefaultSectionSize(44)
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SingleSelection)
+    table.setMinimumHeight(140)
+    return table
+
+
+def _fill_page_table(table, pages):
+    table.clearContents()
+    table.setRowCount(len(pages))
+    for index, page in enumerate(pages):
+        item = QTableWidgetItem(f"{index + 1:03d} · {page.part or '未命名'}")
+        item.setData(Qt.UserRole, page.cid)
+        item.setToolTip(item.text())
+        table.setItem(index, 0, item)
+        table.setItem(index, 1, QTableWidgetItem(f"{page.duration // 60:02d}:{page.duration % 60:02d}" if page.duration else "—"))
+
+
+class InlinePageSelection(SectionCard):
+    changed = Signal(list)
+
+    def __init__(self, parent=None):
+        super().__init__("分 P", parent=parent)
+        self.pages = []
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText("搜索分 P 标题或序号")
+        self.body.addWidget(self.search)
+        self.table = _page_table()
+        self.table.setFixedHeight(174)
+        self.body.addWidget(self.table)
+        self.selection = TableSelection(self.table)
+        self.actions = SelectionBar()
+        self.body.addWidget(self.actions)
+        self.search.textChanged.connect(self._filter)
+        self.actions.select_visible.connect(self.selection.select_visible)
+        self.actions.clear_requested.connect(self.selection.clear)
+        self.actions.review_requested.connect(self.selection.toggle_review)
+        self.selection.changed.connect(self._changed)
+        self.hide()
+
+    def set_pages(self, pages):
+        self.pages = pages
+        self.selection.state.reviewing = False
+        blocked = self.table.blockSignals(True)
+        _fill_page_table(self.table, pages)
+        self.table.blockSignals(blocked)
+        self.selection.reset(preserve=False)
+        self.search.clear()
+
+    def select(self, pages):
+        self.selection.state.selected = {page.cid for page in pages}
+        self.selection.reset()
+        self._filter()
+
+    def _filter(self):
+        state = self.selection.state
+        query = self.search.text().strip().casefold()
+        visible = []
+        for index, page in enumerate(self.pages):
+            show = page.cid in state.selected if state.reviewing else query in self.table.item(index, 0).text().casefold()
+            self.table.setRowHidden(index, not show)
+            if show:
+                visible.append(page.cid)
+        self.selection.set_visible(visible)
+        self.search.setEnabled(not state.reviewing)
+        self.actions.update_state(state)
+
+    def _changed(self):
+        self._filter()
+        self.changed.emit([page for page in self.pages if page.cid in self.selection.state.selected])
+
+
 class PageSelectionDialog(WorkflowDialog):
     def __init__(self, pages, selected, parent=None, *, title=""):
         super().__init__("选择分 P", title, parent, confirm="确认选择")
@@ -46,24 +132,8 @@ class PageSelectionDialog(WorkflowDialog):
         self.body.addWidget(self.search)
         self.selection_bar = SelectionBar()
         self.body.addWidget(self.selection_bar)
-        self.list = RowHoverTable(len(pages), 2)
-        self.list.setAccessibleName("分 P 列表")
-        self.list.setHorizontalHeaderLabels(["分 P", "时长"])
-        self.list.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.list.horizontalHeader().setSectionResizeMode(1, QHeaderView.Fixed)
-        self.list.setColumnWidth(1, 80)
-        self.list.verticalHeader().hide()
-        self.list.verticalHeader().setDefaultSectionSize(44)
-        self.list.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.list.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.list.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.list.setMinimumHeight(140)
-        for index, page in enumerate(pages):
-            item = QTableWidgetItem(f"{index + 1:03d} · {page.part or '未命名'}")
-            item.setData(Qt.UserRole, page.cid)
-            item.setToolTip(item.text())
-            self.list.setItem(index, 0, item)
-            self.list.setItem(index, 1, QTableWidgetItem(f"{page.duration // 60:02d}:{page.duration % 60:02d}" if page.duration else "—"))
+        self.list = _page_table()
+        _fill_page_table(self.list, pages)
         self.selection = TableSelection(self.list)
         self.selection.state.selected = set(selected)
         self.selection.reset()

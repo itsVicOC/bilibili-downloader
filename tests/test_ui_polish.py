@@ -51,7 +51,7 @@ def test_empty_download_controls_and_art_do_not_overlap(workspace, qapp, theme_i
     illustration = QRect(art.mapTo(hero, QPoint()), art.size())
     assert art.isVisible() and hero.rect().contains(illustration)
     assert not any(illustration.intersects(rect) for rect in bounds)
-    assert workspace._download_actions.visibleRegion().boundingRect().contains(workspace._download_actions.rect())
+    assert workspace._download_footers.isHidden()
     manager.deleteLater()
 
 

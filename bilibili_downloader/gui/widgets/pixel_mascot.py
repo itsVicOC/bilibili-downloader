@@ -143,8 +143,9 @@ class PixelMascot(QWidget):
 class MascotCard(SectionCard):
     """Use a smaller, horizontal companion when the sidebar is short."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, compact=False):
         super().__init__(parent=parent)
+        self._always_mini = compact
         self.setObjectName("MascotCard")
         self._mini = False
         self.mascot = PixelMascot(self)
@@ -158,6 +159,7 @@ class MascotCard(SectionCard):
         self.body.setContentsMargins(12, 12, 12, 12)
         self.mascot.period_changed.connect(self._update_caption)
         self._update_caption(self.mascot._player.period)
+        self._set_mini(compact)
         self._sync_height()
         if parent is not None:
             parent.installEventFilter(self)
@@ -201,7 +203,7 @@ class MascotCard(SectionCard):
             - self.minimumHeight()
             + self.height_for_mode(False)
         )
-        self._set_mini(sidebar.height() < required)
+        self._set_mini(self._always_mini or sidebar.height() < required)
 
     def showEvent(self, event):
         super().showEvent(event)

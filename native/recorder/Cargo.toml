@@ -15,6 +15,8 @@ flv-fix = { git = "https://github.com/hua0512/rust-srec", rev = "1897d736a4560f2
 hls-fix = { git = "https://github.com/hua0512/rust-srec", rev = "1897d736a4560f267700d7c4c1cf02dffc3c4c56", default-features = false }
 pipeline-common = { git = "https://github.com/hua0512/rust-srec", rev = "1897d736a4560f267700d7c4c1cf02dffc3c4c56" }
 flv = { git = "https://github.com/hua0512/rust-srec", rev = "1897d736a4560f267700d7c4c1cf02dffc3c4c56" }
+hls = { git = "https://github.com/hua0512/rust-srec", rev = "1897d736a4560f267700d7c4c1cf02dffc3c4c56" }
+mp4 = { git = "https://github.com/hua0512/rust-srec", rev = "1897d736a4560f267700d7c4c1cf02dffc3c4c56" }
 tokio = { version = "1.51", features = ["full"] }
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }

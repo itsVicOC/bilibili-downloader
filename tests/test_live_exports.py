@@ -353,6 +353,54 @@ def test_incompatible_missing_cancelled_and_existing_output_are_safe(media, tmp_
     assert output.read_bytes() == b"existing"
 
 
+def test_retry_mislabeled_av1_segments_and_reject_mixed_codecs(media, tmp_path, controller, qtbot):
+    encoders = subprocess.check_output(["ffmpeg", "-hide_banner", "-encoders"])
+    if b"libsvtav1" not in encoders:
+        pytest.skip("AV1 sample generation requires libsvtav1")
+    first = tmp_path / "av1-first.flv"
+    second = tmp_path / "av1-second.m4s"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-i", str(media / "first.flv"), "-c:v", "libsvtav1",
+        "-preset", "12", "-c:a", "copy", str(first),
+    ], check=True, capture_output=True)
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-i", str(first), "-c", "copy",
+        "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", str(second),
+    ], check=True, capture_output=True)
+    output = tmp_path / "retry.mp4"
+    session = recording(tmp_path / "history", export=LiveExport(
+        path=str(output), status="failed", error="无法确认 H.264 视频参数",
+    ))
+    session.segments = [RecordingSegment(path=str(path), codec="avc", finalized_at="2026-10-20T02:00:00+00:00")
+                        for path in (first, second)]
+    controller.repository.save_session(session)
+    controller.export_session(session.id, output)
+    qtbot.waitUntil(lambda: controller._export is not None and controller._export.done(), timeout=15000)
+    controller.refresh()
+    assert controller.repository.session(session.id).mp4_export.status == "completed"
+    result = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "stream=codec_name:format=duration",
+        "-of", "json", str(output),
+    ])
+    info = json.loads(result)
+    assert [track["codec_name"] for track in info["streams"]] == ["av1", "aac"]
+    assert 2.2 < float(info["format"]["duration"]) < 2.6
+    subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(output), "-f", "null", "-"],
+                   check=True, capture_output=True)
+    ok, error = FFmpegManager.merge_live_segments([first, media / "second.flv"], tmp_path / "mixed.mp4")
+    assert not ok
+    assert "片段 2（second.flv）" in error
+    assert first.is_file() and second.is_file()
+    assert not (tmp_path / "mixed.mp4").exists()
+    original = output.read_bytes()
+    damaged = tmp_path / "damaged.m4s"
+    damaged.write_bytes(second.read_bytes()[:20])
+    ok, error = FFmpegManager.merge_live_segments([first, damaged], output)
+    assert not ok
+    assert "片段 2（damaged.m4s）" in error
+    assert output.read_bytes() == original
+
+
 def test_export_metadata_update_keeps_final_segments(tmp_path):
     repository = LiveRepository(tmp_path / "live.sqlite3")
     session = recording(tmp_path / "recording")

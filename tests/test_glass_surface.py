@@ -247,6 +247,7 @@ def test_reading_surface_reveals_wallpaper_and_clips_item_view(qtbot, qapp, tmp_
     picture.save(source)
     host = WorkspaceStack()
     qtbot.addWidget(host)
+    host.backdrop.set_protection(False)
     host.set_background(source)
     host.set_visibility(BackgroundVisibility(light=100, dark=100))
     page = QWidget()

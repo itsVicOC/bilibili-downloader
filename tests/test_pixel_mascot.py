@@ -154,7 +154,7 @@ def test_frozen_bundle_loads_both_assets(qtbot, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("theme_id", ["star_trail", "bilibili_blue"])
 @pytest.mark.parametrize("dark", [False, True])
-def test_sidebar_fits_both_mascot_sizes_and_compact_navigation(
+def test_sidebar_fits_compact_companion_and_navigation(
     workspace, qapp, monkeypatch, theme_id, dark
 ):
     previous = (
@@ -184,29 +184,29 @@ def test_sidebar_fits_both_mascot_sizes_and_compact_navigation(
             assert (window.width(), window.height()) == (width, height)
             for control in (
                 *window._nav_buttons,
+                window._discover_nav,
                 window._settings_nav,
                 window._mode_button,
+                window._mode_row,
                 window._header_login,
             ):
+                if not control.isVisible():
+                    continue
                 rect = QRect(control.mapTo(window._sidebar, QPoint()), control.size())
                 assert window._sidebar.rect().contains(rect)
-                assert (
-                    not control.geometry().intersects(card.geometry())
-                    or not card.isVisible()
-                )
-            if width < 1120:
-                assert not card.isVisible()
-                assert not card.mascot._timer.isActive()
-                continue
+                companion = QRect(card.mapTo(window._sidebar, QPoint()), card.size())
+                assert not rect.intersects(companion)
             assert card.isVisible()
-            required = window._side_layout.minimumSize().height() - card.minimumHeight() + card.height_for_mode(False)
-            assert card._mini == (window._sidebar.height() < required)
-            assert card.mascot.width() == (40 if card._mini else 80)
+            assert card._mini and card.mascot.width() == 40
+            assert card.caption.isVisible() == (width >= 1120)
             assert card.mascot._timer.isActive()
             for child in (card.mascot, card.caption):
+                if not child.isVisible():
+                    continue
                 rect = QRect(child.mapTo(card, QPoint()), child.size())
                 assert card.rect().contains(rect)
-            assert not card.mascot.geometry().intersects(card.caption.geometry())
+            if card.caption.isVisible():
+                assert not card.mascot.geometry().intersects(card.caption.geometry())
     finally:
         qapp.setFont(previous[0])
         qapp.setPalette(previous[1])

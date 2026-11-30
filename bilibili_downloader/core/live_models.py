@@ -29,6 +29,9 @@ LIVE_STATE_LABELS = {
     LiveState.ERROR: "需要处理",
 }
 
+LiveCodecPreference = Literal["avc", "prefer_av1"]
+LIVE_CODEC_LABELS = {"avc": "AVC", "av1": "AV1"}
+
 
 class LiveRoom(BaseModel):
     room_id: int = Field(gt=0)
@@ -64,6 +67,7 @@ class LiveSubscription(BaseModel):
     room: LiveRoom
     enabled: bool = True
     quality: int = Field(default=0, ge=0)  # 0 = best available
+    codec_preference: LiveCodecPreference = "avc"
     output_dir: str
     # None identifies legacy subscriptions whose directory origin is unknown.
     output_dir_mode: Literal["default", "custom"] | None = None

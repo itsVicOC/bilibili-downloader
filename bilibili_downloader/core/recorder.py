@@ -19,6 +19,8 @@ ENGINE_REVISION = "1897d736a4560f267700d7c4c1cf02dffc3c4c56"
 
 
 class RecorderBackend(Protocol):
+    def supports_codec(self, codec: str) -> bool: ...
+    def supports_stream(self, stream: LiveStream) -> bool: ...
     def start(self, stream: LiveStream, directory: Path, segment_seconds: int): ...
     def stop(self): ...
     def events(self) -> list[dict]: ...
@@ -94,7 +96,9 @@ def check_recorder(path: Path, *, allow_test_engine=False):
 class MesioBackend:
     def __init__(self, custom_path="", *, allow_test_engine=False):
         self.path = find_recorder(custom_path)
-        check_recorder(self.path, allow_test_engine=allow_test_engine)
+        info = check_recorder(self.path, allow_test_engine=allow_test_engine)
+        capabilities = info.get("video_codecs")
+        self._video_codecs = capabilities if isinstance(capabilities, dict) else {}
         self._process = None
         self._events = queue.Queue(maxsize=512)
         self._metrics = None
@@ -103,9 +107,22 @@ class MesioBackend:
         self._stopping_at = None
         self._reader = None
 
+    def supports_codec(self, codec: str) -> bool:
+        return codec == "avc" or any(
+            isinstance(codecs, list) and codec in codecs for codecs in self._video_codecs.values()
+        )
+
+    def supports_stream(self, stream: LiveStream) -> bool:
+        codecs = self._video_codecs.get(stream.format)
+        if not self._video_codecs:
+            return stream.codec == "avc"
+        return isinstance(codecs, list) and stream.codec in codecs
+
     def start(self, stream: LiveStream, directory: Path, segment_seconds: int):
         if self._process is not None:
             raise RuntimeError("一个录制引擎实例只能开始一次")
+        if not self.supports_stream(stream):
+            raise ValueError("录制引擎不支持该线路的编码")
         self._output_dir = directory.resolve()
         command = {
             "v": 1,
@@ -115,6 +132,8 @@ class MesioBackend:
             "format": stream.format,
             "segment_seconds": segment_seconds,
         }
+        if self._video_codecs:
+            command["codec"] = stream.codec
         encoded = (json.dumps(command) + "\n").encode()
         if len(encoded) > 65536:
             raise ValueError("录制启动参数超过协议大小限制")

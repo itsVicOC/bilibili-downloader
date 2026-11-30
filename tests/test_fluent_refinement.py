@@ -40,7 +40,9 @@ def test_resolved_download_is_complete_in_standard_window(workspace, qapp, qtbot
     assert workspace._hero.isHidden()
     assert workspace._resolved_source_row.isVisible()
     assert workspace._resolved_source_row.height() < 52
-    assert workspace._video_info._cover_label.width() >= 240
+    cover = workspace._video_info._cover_label
+    assert 160 <= cover.width() <= 176
+    assert cover.mapTo(workspace._video_info, QPoint()).x() < workspace._video_info._title_label.mapTo(workspace._video_info, QPoint()).x()
     assert workspace._workspace_scroll.horizontalScrollBar().maximum() == 0
     for control in (workspace._video_info, workspace._choose_pages_btn, workspace._quality_combo,
                     workspace._output_summary,
@@ -185,7 +187,7 @@ def test_row_menu_retains_task_identity_after_row_removal(qtbot):
     assert retried == deleted == [20]
 
 
-def test_bulk_more_action_keeps_current_filter_scope_and_toolbar_can_wrap(workspace, monkeypatch):
+def test_bulk_menu_keeps_filter_scope_and_context_toolbar_fits(workspace, monkeypatch):
     monkeypatch.setattr(QMessageBox, "exec", lambda _: QMessageBox.Yes)
     page = workspace._task_page
     for task_id, state in ((1, TaskStatus.COMPLETED), (2, TaskStatus.PAUSED)):
@@ -194,6 +196,7 @@ def test_bulk_more_action_keeps_current_filter_scope_and_toolbar_can_wrap(worksp
     page.filter.setCurrentIndex(page.filter.findData("paused"))
     page.refresh_downloads()
     assert not page._clear_completed_action.isEnabled()
+    assert page._visible_bulk_actions[-1].isEnabled()
     page.filter.setCurrentIndex(page.filter.findData("all"))
     assert page._clear_completed_action.isEnabled()
     called = []
@@ -209,8 +212,10 @@ def test_bulk_more_action_keeps_current_filter_scope_and_toolbar_can_wrap(worksp
     # Exercise wrapping independently of the main window's 900px minimum.
     bar.setFixedWidth(540)
     flush()
-    assert bar.wrapped
-    assert bar._actions.y() > bar._filters.y()
+    assert bar._filters.isVisible() and not bar._actions.isVisible()
+    workspace._download_list.selection.toggle(2)
+    flush()
+    assert bar.wrapped and bar._actions.isVisible() and not bar._filters.isVisible()
     for button in bar.findChildren(QPushButton):
         if not button.isVisible():
             continue

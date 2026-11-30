@@ -485,7 +485,7 @@ def run(app, theme, window, capture, *, components_only=False, dialogs_only=Fals
         registry = Registry(app, capture)
         capture._populate_main_window(window)
         capture._populate_live_page(window, Path(app.property("docsTempRoot")) / "audit-live")
-        capture_font_workspaces(app, theme, window, capture, registry)
+        capture_font_workspaces(app, theme, window, capture, registry, sizes=((900, 640), (1320, 860)))
         registry.write()
         return
     if not dialogs_only:
@@ -550,8 +550,8 @@ def capture_backgrounds(app, theme, window, capture):
                         capture._save_widget(app, window, f"detail-background-{theme_id}-{mode}-{source}-{workspace}-{width}.png")
 
 
-def capture_font_workspaces(app, theme, window, capture, registry):
-    """Small-screen typography with long content and 130 selected works."""
+def capture_font_workspaces(app, theme, window, capture, registry, *, sizes=((900, 640),)):
+    """Enlarged typography with long content and 130 selected works."""
     from bilibili_downloader.gui.settings_sections import SettingsSection
     info = capture._demo_video().model_copy(update={
         "title": "星轨旅记：穿过漫长的夜色与城市街巷，记录沿途的每一束光。" * 8,
@@ -573,23 +573,30 @@ def capture_font_workspaces(app, theme, window, capture, registry):
             mode = "dark" if dark else "light"
             for scale in (1.25, 1.5):
                 app.setStyleSheet(load_stylesheet(dark, theme._font_scale * scale, theme._font_family, theme_id=theme_id))
-                window.resize(900, 640)
-                for name, select in (
-                    ("download", lambda: (window._show_workspace(0), window._download_tabs.setCurrentIndex(0))),
-                    ("batch", lambda: (window._show_workspace(0), window._download_tabs.setCurrentIndex(1))),
-                    ("live", lambda: window._show_workspace(1)),
-                    ("tasks", lambda: window._show_tasks(0)),
-                    ("settings", lambda: window._show_settings_tab(SettingsSection.DOWNLOAD)),
-                ):
-                    select()
-                    window.show()
-                    capture._flush_events(app)
-                    scroll = window._workspace_scroll if name in ("download", "batch") else None
-                    if scroll:
-                        scroll.verticalScrollBar().setValue(0)
-                    registry.context = {"theme": theme_id, "mode": mode, "size": [900, 640], "font_scale": scale}
-                    registry.save(f"font-workspace-{name}", window)
-                    checks.append({"theme": theme_id, "mode": mode, "font_scale": scale, "workspace": name,
-                                   "size": [window.width(), window.height()],
-                                   "horizontal_scroll": scroll.horizontalScrollBar().maximum() if scroll else None})
+                for size in sizes:
+                    window.resize(*size)
+                    for name, select in (
+                        ("download", lambda: (window._show_workspace(0), window._download_tabs.setCurrentIndex(0))),
+                        ("batch", lambda: (window._show_workspace(0), window._download_tabs.setCurrentIndex(1))),
+                        ("live", lambda: window._show_workspace(1)),
+                        ("tasks", lambda: window._show_tasks(0)),
+                        ("settings", lambda: window._show_settings_tab(SettingsSection.DOWNLOAD)),
+                    ):
+                        select()
+                        window.show()
+                        capture._flush_events(app)
+                        scroll = {
+                            "download": window._workspace_scroll,
+                            "batch": window._batch_page._preview,
+                            "live": window._live_page.rooms,
+                            "tasks": window._download_list,
+                            "settings": window._settings_page.tabs.currentWidget(),
+                        }[name]
+                        if name == "download":
+                            scroll.verticalScrollBar().setValue(0)
+                        registry.context = {"theme": theme_id, "mode": mode, "size": list(size), "font_scale": scale}
+                        registry.save(f"font-workspace-{name}", window)
+                        checks.append({"theme": theme_id, "mode": mode, "font_scale": scale, "workspace": name,
+                                       "size": [window.width(), window.height()],
+                                       "horizontal_scroll": scroll.horizontalScrollBar().maximum()})
     (capture.OUTPUT_DIR / "font-workspace-checks.json").write_text(json.dumps(checks, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

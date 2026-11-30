@@ -291,8 +291,9 @@ def test_quick_preview_keeps_batch_draft_and_both_selections(workspace, qtbot, m
     batch._url_text.setPlainText(legacy)
     assert sources.grid._widgets[0].action_button.text() == "已加入"
     sources.grid._widgets[1].action_button.click()
-    assert batch._add_btn.text() == "预览 2 个来源" and contained(batch._add_btn, workspace)
-    batch._add_btn.click()
+    assert batch._preview_source_action.text() == "预览 2 个来源" and contained(batch._preview_source_action, workspace)
+    assert workspace._download_footers.isHidden()
+    batch._preview_source_action.click()
     qtbot.waitUntil(lambda: batch.preview_ready and batch._preview.rowCount() == 4)
     batch._selectors[0].setChecked(False)
     checked = set(batch.selection.state.selected)
@@ -311,7 +312,7 @@ def test_quick_preview_keeps_batch_draft_and_both_selections(workspace, qtbot, m
     batch._url_text.setPlainText(f"  {first.url}  \n保留的无效行\n{second.url}")
     assert batch._add_btn.text() == "查看上次预览"
     batch._url_text.setPlainText(f"{legacy}\n{second.url}")
-    batch._add_btn.click()
+    batch._preview_source_action.click()
     assert batch.preview_ready and batch.selection.state.selected == checked
     batch._collapse_btn.click()
     sources.grid._widgets[0].secondary_button.click()
@@ -323,7 +324,8 @@ def test_quick_preview_keeps_batch_draft_and_both_selections(workspace, qtbot, m
     popup = batch.findChild(QDialog, "BatchDraftPopup")
     buttons = [button for button in popup.findChildren(QPushButton) if button.text() == "移除"]
     assert [button.accessibleName() for button in buttons] == [f"移除 · {first.title}", f"移除 · {second.title}"]
-    assert popup.frameGeometry().bottom() < batch._draft_button.mapToGlobal(batch._draft_button.rect().topLeft()).y()
+    assert workspace.frameGeometry().contains(popup.frameGeometry())
+    assert popup.frameGeometry().top() > batch._draft_button.mapToGlobal(batch._draft_button.rect().bottomLeft()).y()
     buttons[1].click()
     assert batch._url_text.toPlainText().strip() == legacy
     assert batch._add_btn.text() == "预览 1 个来源"

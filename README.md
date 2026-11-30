@@ -38,9 +38,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/biliflow-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/biliflow-light.png">
-    <img src="docs/images/biliflow-dark.png" alt="BiliFlow 视频下载工作台，支持跟随系统的深浅主题" width="960">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/download-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/redesign/download-light.png">
+    <img src="docs/images/redesign/download-dark.png" alt="BiliFlow 视频下载工作台，支持跟随系统的深浅主题" width="960">
   </picture>
 </p>
 
@@ -53,10 +53,10 @@
 | 能力 | 说明 |
 |---|---|
 | 多来源解析 | 支持 BV、AV、`ep/ss/md`、Bilibili 完整 URL、b23.tv 短链、UP 主合集/系列与收藏夹 |
-| 每日榜单 | 下载首页提供全站 Top 100，登录后可按时间或播放量浏览关注榜。可打开原视频或直接进入解析 |
+| 每日榜单 | 「发现榜单」提供全站 Top 100，登录后可按时间或播放量浏览关注榜。可打开原视频或直接进入解析 |
 | 完整媒体规格 | 支持 240P–8K、HDR、Dolby Vision，以及 AVC、HEVC、AV1；自动选择匹配音轨 |
 | 本地归档 | 输出 MP4、M4A 或 Hi-Res FLAC，可同时保存 ASS 弹幕、SRT 字幕、封面与 JSON 元数据 |
-| 可恢复任务中心 | 下载队列、当前录制与录制历史集中展示；按筛选或全部任务批量操作、撤销记录移除，异常退出后可继续断点下载 |
+| 可恢复任务中心 | 下载队列、当前录制和下载文件集中展示，可批量操作、撤销记录移除或在异常退出后继续断点下载 |
 | 直播录制 | 逐屏浏览关注的直播间，支持本场录制、开播监控、断线重连和整场合并 MP4。详见[直播录制指南](docs/LIVE_RECORDING.md) |
 | 批量与多 P | 支持多 P 搜索勾选与范围添加、跨筛选累积选择、批量预览、进度与取消、失败项重试、来源分页、精确去重和 1–8 路并发 |
 | 安全登录 | 默认扫码登录，保留 Cookie 备用入口；侧栏显示用户名与头像，登录后直接管理账号；凭据优先写入系统凭据库 |
@@ -143,7 +143,7 @@ Release 还包含 FFmpeg 固定源码归档、各安装包的 CycloneDX SBOM 和
 
 更完整的界面说明、任务状态、目录模板和配置位置见[用户指南](docs/USER_GUIDE.md)。遇到启动、解析、FFmpeg 或登录问题时查看[故障排查](docs/TROUBLESHOOTING.md)。
 
-**想录制直播？** 在「直播录制」页添加房间号或直播间 URL 并开启监控；在任务中心查看当前录制、历史片段并导出 MP4。自动监控需要保持应用运行，退出、睡眠或断网期间的内容无法补录。详细步骤见[直播录制指南](docs/LIVE_RECORDING.md)。
+**想录制直播？** 在「直播录制」页添加房间号或直播间 URL 并开启监控。「录制历史」可查看历史片段并导出 MP4。自动监控需要保持应用运行，退出、睡眠或断网期间的内容无法补录。详细步骤见[直播录制指南](docs/LIVE_RECORDING.md)。
 
 **关闭窗口后继续运行：** macOS 点击红色关闭按钮或按 `⌘W` 仅关闭窗口，点击 Dock 图标可恢复；`⌘Q` 或应用菜单可彻底退出。Windows 点击关闭按钮时可选择最小化到系统托盘或彻底退出，并可记住选择；在「设置 → 外观 → 窗口」修改。托盘图标可恢复窗口，右键菜单可退出。关闭窗口或进入托盘后下载、直播监控、录制和导出继续运行；真正退出时会确认正在运行的任务并完成收尾。
 
@@ -155,9 +155,9 @@ Release 还包含 FFmpeg 固定源码归档、各安装包的 CycloneDX SBOM 和
 
 ![小流十二套动画预览](docs/images/mascot/actions/xiaoliu-actions.gif)
 
-视频下载与直播录制使用统一工作台；加入下载队列后保留当前页，任务中心集中展示下载队列、当前录制和录制历史。侧栏主导航下方的设置统一管理下载、直播、外观、工具与存储、关于与更新。侧栏底部保留深浅模式和账号入口；已登录时打开账号概览，可切换或退出账号。
+加入下载队列后保留当前页。任务中心集中展示下载队列、当前录制和下载文件。直播页提供监控房间、关注的主播和录制历史。设置统一管理下载、直播、外观、工具与存储、关于与更新。侧栏底部可切换深浅模式或打开账号概览。
 
-![BiliFlow 任务中心](docs/images/biliflow-tasks.png)
+![BiliFlow 任务中心](docs/images/redesign/tasks.png)
 
 <table>
   <tr>
@@ -169,7 +169,7 @@ Release 还包含 FFmpeg 固定源码归档、各安装包的 CycloneDX SBOM 和
     <td align="center">下载设置：目录模板、规格与附加内容</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/biliflow-light.png" alt="BiliFlow 日间主界面"></td>
+    <td width="50%"><img src="docs/images/redesign/download-light.png" alt="BiliFlow 日间主界面"></td>
     <td width="50%"><img src="docs/images/biliflow-login.png" alt="BiliFlow 登录界面"></td>
   </tr>
   <tr>
@@ -180,7 +180,7 @@ Release 还包含 FFmpeg 固定源码归档、各安装包的 CycloneDX SBOM 和
 
 截图中的作品、任务和账号状态均为离线演示数据，不包含真实 Cookie、下载地址或媒体内容。
 
-![BiliFlow 直播工作台](docs/images/biliflow-live.png)
+![BiliFlow 直播工作台](docs/images/redesign/live.png)
 
 ![直播关注卡片首屏和加载更多按钮](docs/images/biliflow-live-following-light.png)
 

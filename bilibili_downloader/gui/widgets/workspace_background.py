@@ -74,6 +74,7 @@ class WindowBackdrop(QObject):
         self.visibility = BackgroundVisibility()
         self.glass = GlassBackdrop()
         self.blur = DEFAULT_GLASS_BLUR
+        self.protected = True
         self._viewport_key = None
         self._viewport = QPixmap()
         host.setProperty("customBackground", False)
@@ -90,11 +91,13 @@ class WindowBackdrop(QObject):
             self.set_background(None)
             self.set_visibility(BackgroundVisibility())
             self.set_glass_blur(DEFAULT_GLASS_BLUR)
+            self.set_protection(True)
             return
         self.image = QPixmap(source.image)
         self._background_key = source._background_key
         self.set_visibility(source.visibility)
         self.set_glass_blur(source.blur)
+        self.set_protection(source.protected)
         self._apply_source(source._builtin, source._pixel_art)
 
     def set_background(self, path, *, builtin=False, pixel_art=False):
@@ -175,6 +178,7 @@ class WindowBackdrop(QObject):
             key, self.host.size(),
             lambda p, rect: self._paint_viewport(p, rect, QColor(colors.background)),
             dark, colors, self.blur, ambient=self.image.isNull(),
+            protected=self.protected,
         )
 
     def paint_glass(self, painter, widget, radius=18, *, reading=False, clear=False, edge=None, clear_below=None):
@@ -193,6 +197,11 @@ class WindowBackdrop(QObject):
     def set_glass_blur(self, value):
         if self.blur != value:
             self.blur = value
+            self.host.update()
+
+    def set_protection(self, enabled):
+        if self.protected != enabled:
+            self.protected = enabled
             self.host.update()
 
     def paint(self, painter):

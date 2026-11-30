@@ -94,7 +94,7 @@ def _duration_text(value) -> str:
 
 def rank_following_videos(videos: tuple[RankedVideo, ...], *, by_plays=False) -> tuple[RankedVideo, ...]:
     def rank(video):
-        recent, plays = -video.published_at, -_play_count(video.play_text)
+        recent, plays = -video.published_at, -(_play_count(video.play_text) or 0)
         return (plays, recent, video.bvid) if by_plays else (recent, plays, video.bvid)
 
     return tuple(sorted(videos, key=rank)[:RANKING_SIZE])

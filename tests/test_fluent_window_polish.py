@@ -87,6 +87,9 @@ def test_small_work_area_fits_main_window_and_keeps_primary_action(workspace, mo
     store.show_initial()
     flush()
     assert area.contains(workspace.frameGeometry())
+    assert workspace._download_footers.isHidden()
+    workspace._on_resolve_success(VideoInfo(bvid="BV1DEMO2026A", title="离线作品"), [], [], True)
+    flush()
     assert workspace._download_btn.visibleRegion().boundingRect().contains(workspace._download_btn.rect())
     assert not workspace.isMinimized()
 

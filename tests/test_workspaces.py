@@ -143,12 +143,14 @@ def test_all_workspaces_fit_and_fixed_actions_remain_visible(
         window._live_controller.service.rows = [room("recording")]
         window._live_controller.refresh()
         window._live_page.select_room(1)
-        for page in range(4):
+        for page in range(window._workspace_pages.count()):
             window._show_workspace(page)
             flush()
             assert (window.width(), window.height()) == size
             assert window._workspace_pages.width() == size[0] - window._sidebar.width()
         window._show_workspace(0)
+        assert window._download_footers.isHidden()
+        window._on_resolve_success(VideoInfo(bvid="BV1GJ411x7h7", cid=1, title="单个作品"), [], [], False)
         flush()
         assert contained(window._download_btn, window._workspace_pages.currentWidget())
         single_bar = window._download_actions
@@ -177,7 +179,7 @@ def test_all_workspaces_fit_and_fixed_actions_remain_visible(
             flush()
             assert batch._url_text.isVisible()
             assert batch._preview_card.isHidden()
-            assert contained(batch._add_btn, window._download_footers)
+            assert window._download_footers.isHidden()
         window._show_workspace(1)
         flush()
         window._live_page.select_room(1)

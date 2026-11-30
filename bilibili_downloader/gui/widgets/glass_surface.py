@@ -50,8 +50,8 @@ class GlassBackdrop:
         self._handoff_key = None
         self._handoff = QImage()
 
-    def prepare(self, key, size, render, dark, colors, blur=DEFAULT_GLASS_BLUR, *, ambient=False):
-        key = (key, size.width(), size.height(), dark, colors, ambient, None if ambient else blur)
+    def prepare(self, key, size, render, dark, colors, blur=DEFAULT_GLASS_BLUR, *, ambient=False, protected=False):
+        key = (key, size.width(), size.height(), dark, colors, ambient, None if ambient else (blur, protected))
         if key == self.key:
             return
         if size.isEmpty():
@@ -83,7 +83,10 @@ class GlassBackdrop:
             strength = blur * self.scale[0]
             softened = ImageEnhance.Color(picture).enhance(.95)
             self.image = _material(softened, strength * .60, dark)
-            self.reading = _material(softened, strength * .43, dark) if strength else self.image
+            self.reading = (
+                _material(softened, strength * .43, dark, protected=protected)
+                if strength or protected else self.image
+            )
             self.clear_image = _material(picture, strength * .24, dark, clear=True)
         self.key, self.dark, self.ambient = key, dark, ambient
         self.outline = QColor(colors.text if ambient else colors.card_border)
@@ -243,11 +246,15 @@ class GlassBackdrop:
         painter.restore()
 
 
-def _material(source, strength, dark, *, clear=False):
+def _material(source, strength, dark, *, clear=False, protected=False):
     low, high = wallpaper_tones(dark, clear=clear)
     gamma = .8 if dark else 1
     lut = [round(low + (high - low) * (value / 255) ** gamma) for value in range(256)] * 3
-    return _pixmap(source.filter(ImageFilter.GaussianBlur(strength)).point(lut))
+    material = source.filter(ImageFilter.GaussianBlur(strength)).point(lut)
+    if protected:
+        paper = Image.new("RGB", material.size, "#252525" if dark else "#f3f3f3")
+        material = Image.blend(material, paper, .86)
+    return _pixmap(material)
 
 
 def _pixmap(source):

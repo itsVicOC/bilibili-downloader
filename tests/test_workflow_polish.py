@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QCheckBox, QDialog, QLineEdit
 
+from bilibili_downloader.core.downloader import TransferMetrics
 from bilibili_downloader.core.library import absolute_path
 from bilibili_downloader.core.models import (
     DownloadItem,
@@ -412,7 +413,7 @@ def test_total_progress_is_independent_of_stages_and_reserved_completion(workspa
     table.mark_downloading(key)
     table.update_phase(key, DownloadPhase("transfer", "传输视频", .9))
     table.update_progress(key, .46, "下载视频")
-    table.update_transfer_metrics(key, 2 * 1024**2, 15)
+    table.update_transfer_metrics(key, TransferMetrics(speed_bytes_per_second=2 * 1024**2, eta_seconds=15))
     assert bar.value() == 46
     assert status.data(STATUS_METRICS_ROLE) == "2.0 MB/s · 剩余 0:15"
     table.update_phase(key, DownloadPhase("transfer", "传输音频", 0))

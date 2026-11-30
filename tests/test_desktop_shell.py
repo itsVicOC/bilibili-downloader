@@ -80,7 +80,7 @@ def test_cancelled_navigation_keeps_current_menu_selection_and_draft(qtbot, tmp_
     monkeypatch.setattr(QMessageBox, "exec", lambda box: QMessageBox.Cancel)
     window._workspace_actions[0].trigger()
     assert window._workspace_pages.currentIndex() == 3
-    assert [item.isChecked() for item in window._workspace_actions] == [False, False, False, True]
+    assert [i for i, item in enumerate(window._workspace_actions) if item.isChecked()] == [3]
     assert window._settings_page._output_dir.text() == "/edited/path"
     window._settings_page.load_settings(window._settings)
 

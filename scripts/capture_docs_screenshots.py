@@ -274,8 +274,10 @@ def _populate_resolved_video(window: MainWindow) -> VideoInfo:
     info = _demo_video()
     video_streams = [
         StreamInfo(id=120, codecid=12),
+        StreamInfo(id=120, codecid=13),
         StreamInfo(id=80, codecid=12),
         StreamInfo(id=80, codecid=7),
+        StreamInfo(id=80, codecid=13),
     ]
     audio_streams = [StreamInfo(id=30280), StreamInfo(id=30216)]
     window._url_input.setText("BV1DEMO2026A")
@@ -397,7 +399,11 @@ def _populate_live_page(window: MainWindow, workdir: Path) -> None:
             "active": True,
             "state": "recording",
             "state_label": "录制中",
-            "detail": "原画 · AVC/AAC · FLV",
+            "detail": "原画 · AV1 · FLV",
+            "codec": "av1",
+            "format": "flv",
+            "finalized_segments": 3,
+            "session_id": "example-active",
             "duration": 2592,
             "size": 2480000000,
             "speed": 1300000,
@@ -1323,6 +1329,57 @@ def _refresh_document_previews(group):
             image = image.scaled(previous.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
         if not image.save(str(target)):
             raise RuntimeError(f"Cannot save documentation preview: {target}")
+
+
+def _capture_redesign(app, theme, window):
+    from bilibili_downloader.core.builtin_backgrounds import BUILTIN_BACKGROUNDS
+    from bilibili_downloader.core.downloader import TransferMetrics
+    from bilibili_downloader.core.progress import DownloadPhase
+    from bilibili_downloader.gui.main_window import DISCOVER_WORKSPACE
+    from bilibili_downloader.gui.widgets.download_list import COVER_URL_ROLE
+
+    _populate_main_window(window)
+    _populate_live_page(window, Path(app.property("docsTempRoot")) / "redesign-live")
+    rows = window._live_controller.rows
+    window._live_page._rates.clear()
+    for order, rate in enumerate((1.1, 1.4, .9, 1.6, 1.3, 1.2)):
+        with patch("bilibili_downloader.gui.widgets.live_page.monotonic", return_value=100 + order * 5):
+            window._live_page._update_rows([rows[0] | {"speed": rate * 1024**2}, rows[1]])
+    table = window._download_list
+    table.update_progress(1, 0.68, "传输视频")
+    table.update_phase(1, DownloadPhase("transfer", "传输视频"))
+    table.update_transfer_metrics(1, TransferMetrics(312 * 1024**2, 458 * 1024**2, 14.2 * 1024**2, 11))
+    cover = "download-anime-cloud.webp"
+    window._thumbnails._cache[cover] = QPixmap(asset_path(f"backgrounds/{cover}"))
+    table.get_item(1).video_info.cover_url = cover
+    table.item(table._row_for(1), 0).setData(COVER_URL_ROLE, cover)
+    preview_cover = QPixmap(asset_path("backgrounds/tasks-anime-orbit.webp"))
+    window._video_info._cover_label.set_source_pixmap(preview_cover, expand=True)
+    window._service_pool.waitForDone(5000)
+    _flush_events(app)
+    window._status_bar.clearMessage()
+    for theme_id in ("star_trail", "bilibili_blue"):
+        window._settings.appearance.theme = theme_id
+        theme.set_color_theme(theme_id)
+        for dark in (False, True):
+            theme.apply_theme(dark)
+            mode = "dark" if dark else "light"
+            for width, height in ((900, 640), (1320, 860)):
+                window.resize(width, height)
+                window._settings.appearance.backgrounds.download = BUILTIN_BACKGROUNDS[1 if dark else 0].reference
+                window._show_workspace(0)
+                _save_widget(app, window, f"redesign-{theme_id}-download-{mode}-{width}.png")
+                window._show_workspace(DISCOVER_WORKSPACE)
+                window._service_pool.waitForDone(5000)
+                _save_widget(app, window, f"redesign-{theme_id}-discover-{mode}-{width}.png")
+                window._show_tasks(0)
+                table.setCurrentCell(table._row_for(1), 0)
+                window._task_page._download_selection()
+                _save_widget(app, window, f"redesign-{theme_id}-tasks-{mode}-{width}.png")
+                window._show_live_rooms()
+                _save_widget(app, window, f"redesign-{theme_id}-live-{mode}-{width}.png")
+                window._show_settings_tab(SettingsSection.APPEARANCE)
+                _save_widget(app, window, f"redesign-{theme_id}-appearance-{mode}-{width}.png")
 
 
 def _capture_ui_refresh(app, theme, window):
@@ -2327,6 +2384,7 @@ def main(argv=None) -> int:
     parser.add_argument("--audit-fonts-only", action="store_true", help="Capture enlarged-font workspace stress states")
     parser.add_argument("--warm-details-only", action="store_true", help="Capture task details and advanced field error recovery")
     parser.add_argument("--ui-refresh-only", action="store_true", help="Capture navigation, download cards, modes and account states")
+    parser.add_argument("--redesign-only", action="store_true", help="Capture the redesigned desktop workspaces with offline fixtures")
     parser.add_argument("--interactions-only", action="store_true", help="Capture row hover, history removal and isolated clipboard prompts")
     parser.add_argument("--download-management-only", action="store_true", help="Capture multipart queue and independent downloads library")
     parser.add_argument("--workflow-polish-only", action="store_true", help="Capture the refined archive workflows and recovery dialogs")
@@ -2398,6 +2456,11 @@ def main(argv=None) -> int:
         if args.lifecycle_only:
             _capture_lifecycle(app, theme, temp_root)
             return 0
+        if args.redesign_only:
+            cleanup.enter_context(patch(
+                "bilibili_downloader.gui.main_window._probe_workstation",
+                return_value=(142 * 1024**3, True, True),
+            ))
         window = _make_main_window(temp_root / "workspace")
         cleanup.enter_context(patch(
             "bilibili_downloader.gui.widgets.live_following.load_followed_rooms", _demo_followed_rooms,
@@ -2467,6 +2530,10 @@ def main(argv=None) -> int:
         if args.ui_refresh_only:
             _capture_ui_refresh(app, theme, window)
             window._live_controller.shutdown()
+            window.request_quit(confirmed=True)
+            return 0
+        if args.redesign_only:
+            _capture_redesign(app, theme, window)
             window.request_quit(confirmed=True)
             return 0
         if args.builtin_backgrounds_only:

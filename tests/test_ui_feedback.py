@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from bilibili_downloader.core.models import VideoInfo
 from bilibili_downloader.gui.dialogs.workflow import WorkflowDialog
 from bilibili_downloader.gui.resources import load_stylesheet
 from bilibili_downloader.gui.resources.styles import theme_palette
@@ -352,6 +353,9 @@ def test_small_desktop_keeps_main_window_and_confirmation_in_bounds(workspace, q
     workspace.show()
     flush(qapp)
     assert available.contains(workspace.frameGeometry())
+    assert workspace._download_footers.isHidden()
+    workspace._on_resolve_success(VideoInfo(bvid="BV1DEMO2026A", title="离线作品"), [], [], True)
+    flush(qapp)
     bar = workspace._download_actions
     for button in (bar.primary_button, bar.directory_button):
         assert button.isVisible()

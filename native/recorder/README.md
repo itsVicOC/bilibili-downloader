@@ -16,11 +16,15 @@ Signed URLs must never be passed as argv, saved or printed by callers.
 `ready` before accepting its one start command:
 
 ```json
-{"v":1,"command":"start","url":"https://trusted-media-host/path","output_dir":"/absolute/empty/directory","format":"flv","segment_seconds":1800}
+{"v":1,"command":"start","url":"https://trusted-media-host/path","output_dir":"/absolute/empty/directory","format":"flv","codec":"av1","segment_seconds":1800}
 {"v":1,"command":"stop"}
 ```
 
-`format` is `flv`, `ts` or `fmp4`. Headers are fixed to User-Agent and Bilibili live
+`format` is `flv`, `ts` or `fmp4`. Optional `codec` defaults to `avc`; `av1`
+is supported with `flv` and `fmp4`. The `ready.video_codecs` map lists the accepted
+video codecs for each container. Older clients can omit `codec`, and the
+desktop client omits it when talking to a recorder without that map.
+Headers are fixed to User-Agent and Bilibili live
 Referer; there is deliberately no cookie/header injection field. The only
 subsequent command is stop. EOF, an oversized or invalid subsequent command also
 stops the process. Normal inputs remain open throughout recording.
@@ -58,7 +62,9 @@ the engine sees it. Playlists with ambiguous URI attributes fail closed. No
 credentials are sent upstream. Loopback HTTP fixtures require an explicit build
 feature that the desktop app and release preparation reject.
 
-FLV filtered/encrypted tags and codecs outside AVC/AAC are rejected before repair.
+The recorder rejects filtered/encrypted FLV tags and mismatched video codecs
+before repair. It checks the actual codec in FLV tags or the fMP4 initialization
+segment. MPEG-TS remains an AVC recording route.
 HTTP 412/429 from the media server cancels the attempt and signals the Python
 supervisor to enforce the same five-minute cooldown as API rate limits.
 

@@ -185,14 +185,14 @@ class BilibiliLiveClient:
         )
         return room
 
-    def get_streams(self, room_id: int, quality: int = 0) -> list[LiveStream]:
+    def get_streams(self, room_id: int, quality: int = 0, *, prefer_av1: bool = False) -> list[LiveStream]:
         data = self._get(
             "/xlive/web-room/v2/index/getRoomPlayInfo",
             signed=True,
             room_id=room_id,
             protocol="0,1",
             format="0,1,2",
-            codec="0",
+            codec="0,1,2" if prefer_av1 else "0",
             qn=quality or 30000,
             platform="web",
             ptype=8,
@@ -216,7 +216,12 @@ class BilibiliLiveClient:
                 }:
                     continue
                 for codec in fmt.get("codec", []):
-                    if codec.get("codec_name") != "avc":
+                    name = str(codec.get("codec_name", "")).lower()
+                    if name in {"av1", "av01"}:
+                        if not prefer_av1 or format_name not in {"flv", "fmp4"}:
+                            continue
+                        name = "av1"
+                    elif name != "avc":
                         continue
                     qn = int(codec.get("current_qn", 0))
                     for address in codec.get("url_info", []):
@@ -232,6 +237,7 @@ class BilibiliLiveClient:
                             LiveStream(
                                 url=url,
                                 format=format_name,
+                                codec=name,
                                 quality=qn,
                                 quality_label=labels.get(qn, str(qn)),
                                 qualities=qualities,
@@ -242,5 +248,5 @@ class BilibiliLiveClient:
                         )
         return sorted(
             streams,
-            key=lambda s: (-s.quality, {"flv": 0, "ts": 1, "fmp4": 2}[s.format]),
+            key=lambda s: (s.codec != "av1", -s.quality, {"flv": 0, "ts": 1, "fmp4": 2}[s.format]),
         )

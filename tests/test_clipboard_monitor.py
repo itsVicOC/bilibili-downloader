@@ -111,7 +111,7 @@ def test_existing_content_is_replaced_only_after_confirmation(monitor, workspace
 def test_editing_source_updates_replacement_warning_without_reading_clipboard(monitor, workspace):
     manager, clipboard, _, calls = monitor
     manager.check()
-    assert manager.prompt.confirm.text() == '解析'
+    assert manager.prompt.confirm.text() == '填入并解析'
     reads = clipboard.reads
     workspace._url_input.setText('av170001')
     assert manager.prompt.confirm.text() == '替换并解析'

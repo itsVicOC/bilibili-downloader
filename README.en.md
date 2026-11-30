@@ -40,9 +40,9 @@ This README is available in English and Simplified Chinese. The current desktop 
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/biliflow-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/biliflow-light.png">
-    <img src="docs/images/biliflow-dark.png" alt="BiliFlow video workspace with system light and dark themes" width="960">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/download-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/redesign/download-light.png">
+    <img src="docs/images/redesign/download-dark.png" alt="BiliFlow video workspace with system light and dark themes" width="960">
   </picture>
 </p>
 
@@ -58,7 +58,7 @@ This README is available in English and Simplified Chinese. The current desktop 
 | Daily rankings | Browse the sitewide Top 100, or sign in to sort followed creators' videos by date or views. Open a video or parse it for download |
 | Media quality and codecs | Select 240P–8K, HDR, Dolby Vision, AVC, HEVC, or AV1 when available, with a matching audio track |
 | Local archives | Save MP4, M4A, or Hi-Res FLAC, plus ASS danmaku, SRT subtitles, covers, and JSON metadata |
-| Persistent task center | Manage downloads, active recordings, and history; apply bulk actions to filtered or all tasks, undo record removal, and resume interrupted downloads after restarting |
+| Persistent task center | Manage downloads, active recordings, and files. Apply bulk actions, undo record removal, and resume interrupted downloads after restarting |
 | Live recording | Browse followed rooms a screen at a time, record the current stream, monitor for the next session, and merge recordings to MP4. See the [live recording guide](docs/LIVE_RECORDING.md) |
 | Batch and multi-part downloads | Search and check parts, add ranges, retain selections across filters, preview batches, track or cancel metadata imports, retry failed entries, read paginated sources, deduplicate tasks, and run 1–8 concurrent downloads |
 | Account login | Start with QR login or use the Cookie fallback; manage your account from the sidebar with username and avatar, retaining only allowed Cookie fields and preferring the system credential store |
@@ -143,11 +143,11 @@ Single parsing and batch import use the same fixed output card, with media setti
 
 Some higher-quality streams, member content, or account-specific videos require login. BiliFlow uses only playback permissions your account already has. It stops if the API returns only a preview, regional restrictions, DRM, or no complete unencrypted stream.
 
-Open the project website from the sidebar (`BiliFlow 官网`). Daily Top 100 (`每日 Top 100`) starts with one screen of videos below the download input. Scroll to the end or select Load more (`加载更多`) to continue browsing. Select a cover or title to open the video in your browser, or use Parse for download (`解析下载`) to choose download settings. Sign in to view the Following ranking and followed channels in the live workspace. Their cards have buttons for recording the current broadcast or enabling monitoring.
+Open the project website from Settings → About & updates. The Discover workspace (`发现榜单`) shows the daily Top 100 and the Following ranking. Scroll to the end or select Load more (`加载更多`) to continue browsing. Select a cover or title to open the video in your browser, or select Parse for download (`解析下载`) to open the download workspace. Sign in to view the Following ranking and followed channels in the live workspace.
 
 See the [user guide](docs/USER_GUIDE.md) for task states, output templates, and configuration locations, or [troubleshooting](docs/TROUBLESHOOTING.md) for startup, parsing, FFmpeg, and login issues.
 
-**Recording a live stream?** Add a room ID or live room URL on the Live recording page (`直播录制`) and enable monitoring. The task center shows active recordings and historical segments, with MP4 export. Monitoring requires the app to stay open; content missed while the app is closed, asleep, or offline cannot be recovered. See the [live recording guide](docs/LIVE_RECORDING.md).
+**Recording a live stream?** Add a room ID or live room URL on the Live recording page (`直播录制`) and enable monitoring. Use its Recording history tab to view segments and export MP4. Monitoring requires the app to stay open. See the [live recording guide](docs/LIVE_RECORDING.md).
 
 **Keep tasks running after closing the window:** On macOS, the red close button and `⌘W` close only the window; click the Dock icon to restore it, or use `⌘Q` / the app menu to quit. On Windows, closing offers Minimize to system tray or Quit, with an optional remembered choice. Change it in Settings → Appearance → Window (`设置 → 外观 → 窗口`). Click the tray icon to restore the window or use its context menu to quit. Downloads, live monitoring, recording, and exports continue while the window is closed or in the tray. Quitting confirms active tasks and waits for cleanup.
 
@@ -159,9 +159,9 @@ Xiao Liu follows five local time periods, playing a different action after 15–
 
 ![Twelve Xiao Liu animations](docs/images/mascot/actions/xiaoliu-actions.gif)
 
-Video downloads and live recording share one workspace. Adding downloads keeps the current page open; the task center brings together the download queue, active recordings, and recording history. Settings cover downloads, live recording, tools/storage, and software updates.
+Adding downloads keeps the current page open. The task center brings together the download queue, active recordings, and downloaded files. The live workspace includes monitored rooms, followed channels, and recording history.
 
-![BiliFlow task center](docs/images/biliflow-tasks.png)
+![BiliFlow task center](docs/images/redesign/tasks.png)
 
 <table>
   <tr>
@@ -173,7 +173,7 @@ Video downloads and live recording share one workspace. Adding downloads keeps t
     <td align="center">Download settings: templates, formats, and archive extras</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/biliflow-light.png" alt="BiliFlow light theme"></td>
+    <td width="50%"><img src="docs/images/redesign/download-light.png" alt="BiliFlow light theme"></td>
     <td width="50%"><img src="docs/images/biliflow-login.png" alt="BiliFlow account login"></td>
   </tr>
   <tr>
@@ -184,7 +184,7 @@ Video downloads and live recording share one workspace. Adding downloads keeps t
 
 All screenshot titles, tasks, and account states use offline demo data. They contain no real Cookies, download URLs, or media content.
 
-![BiliFlow live recording workspace](docs/images/biliflow-live.png)
+![BiliFlow live recording workspace](docs/images/redesign/live.png)
 
 ![Followed live channels with the Load more button](docs/images/biliflow-live-following-light.png)
 

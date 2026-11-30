@@ -1,11 +1,14 @@
 """Live room workspace backed by the shared live UI controller."""
 
+from collections import deque
 from pathlib import Path
+from time import monotonic
 
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QBoxLayout,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -20,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from bilibili_downloader.core.live_models import LiveState
+from bilibili_downloader.core.live_models import LIVE_CODEC_LABELS, LiveState
 from bilibili_downloader.core.models import AppSettings
 from bilibili_downloader.core.recorder import find_recorder
 from bilibili_downloader.gui.dialogs.settings_dialog import SettingsDialog
@@ -33,6 +36,7 @@ from bilibili_downloader.gui.widgets.combo_box import ComboBox
 from bilibili_downloader.gui.widgets.components import (
     ActionButton,
     CollapsibleSection,
+    ElidedLabel,
     EmptyState,
     FieldRow,
     Notice,
@@ -42,9 +46,12 @@ from bilibili_downloader.gui.widgets.components import (
     ResponsiveActions,
     SectionCard,
     StatusBadge,
+    WorkspaceTabs,
+    palette,
     repolish,
     scroll_area,
     stepper,
+    tabular_font,
 )
 from bilibili_downloader.gui.widgets.download_list import (
     STATUS_TONE_ROLE,
@@ -104,10 +111,45 @@ class LiveSettingsDialog(SettingsDialog):
         return self.get_settings().live
 
 
+class _RateChart(QWidget):
+    def __init__(self):
+        super().__init__()
+        self._samples = ()
+        self.setFixedHeight(34)
+        self.setAccessibleName("最近 30 秒的实际写入速率")
+        self.setToolTip(self.accessibleName())
+        self.hide()
+
+    def set_samples(self, samples):
+        self._samples = tuple(samples)
+        self.setVisible(len(self._samples) >= 2)
+        self.update()
+
+    def paintEvent(self, event):
+        if len(self._samples) < 2:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        colors = palette(self)
+        painter.fillRect(self.rect(), QColor(colors.control_fill))
+        latest = self._samples[-1][0]
+        peak = max(1, max(rate for _, rate in self._samples))
+        path = QPainterPath()
+        for index, (stamp, rate) in enumerate(self._samples):
+            x = (1 - (latest - stamp) / 30) * (self.width() - 4) + 2
+            y = (1 - rate / peak) * (self.height() - 6) + 3
+            point = QPointF(x, y)
+            if index == 0:
+                path.moveTo(point)
+            else:
+                path.lineTo(point)
+        painter.setPen(QPen(QColor(colors.accent), 2))
+        painter.drawPath(path)
+
+
 class LivePage(QWidget):
     settings_changed = Signal(object)
     settings_requested = Signal(str)
-    history_requested = Signal()
 
     def __init__(self, config, confirm_copyright, parent=None, controller=None, *, discovery_pool=None, thumbnails=None):
         super().__init__(parent)
@@ -119,6 +161,7 @@ class LivePage(QWidget):
         self.controller = controller or LiveUiController(config, self)
         self._selected_id = None
         self._rows = []
+        self._rates = {}
         self._quality_fingerprint = None
         self._inline_row = None
         self._pending_inline_reveal = False
@@ -131,10 +174,6 @@ class LivePage(QWidget):
         root.setSpacing(16)
         header = PageHeader("直播录制", "记录喜欢的直播")
         self.header = header
-        history = QPushButton("录制历史")
-        history.setObjectName("TextButton")
-        history.clicked.connect(self.history_requested.emit)
-        header.actions.addWidget(history)
         settings = QPushButton("录制设置")
         settings.clicked.connect(self._settings)
         header.actions.addWidget(settings)
@@ -170,7 +209,7 @@ class LivePage(QWidget):
         input_row.addWidget(self.add_button)
         hero_layout.addLayout(input_row)
         column.addWidget(hero)
-        self.engine_notice = Notice()
+        self.engine_notice = Notice(action="立即配置路径", callback=self._configure_engine)
         column.addWidget(self.engine_notice)
         self._content = QWidget()
         self._content_layout = QBoxLayout(QBoxLayout.LeftToRight, self._content)
@@ -180,11 +219,11 @@ class LivePage(QWidget):
         self._rooms_card.set_plain()
         self._count = StatusBadge("0 个直播间")
         self._rooms_card.body.addWidget(self._count, alignment=Qt.AlignRight)
-        self.rooms = QTableWidget(0, 4)
+        self.rooms = QTableWidget(0, 5)
         self._rooms_surface = ItemViewSurface(self.rooms)
         self.rooms.setAccessibleName("直播监控列表")
         self.rooms.setHorizontalHeaderLabels(
-            ["直播间", "状态 / 监控", "已录时长", "大小 / 速度"]
+            ["直播间", "状态", "已录时长", "大小 / 速度", "自动监控"]
         )
         self.rooms.setColumnHidden(3, True)
         self.rooms.setSelectionBehavior(QTableWidget.SelectRows)
@@ -195,7 +234,7 @@ class LivePage(QWidget):
         table_header = self.rooms.horizontalHeader()
         table_header.setMinimumSectionSize(40)
         table_header.setSectionResizeMode(0, QHeaderView.Stretch)
-        for index, width in ((1, 142), (2, 110), (3, 120)):
+        for index, width in ((1, 142), (2, 110), (3, 120), (4, 100)):
             table_header.setSectionResizeMode(index, QHeaderView.Fixed)
             table_header.resizeSection(index, width)
         self.rooms.setItemDelegateForColumn(0, _RoomDelegate(self.rooms))
@@ -207,10 +246,6 @@ class LivePage(QWidget):
         self._room_stack.addWidget(
             EmptyState("暂无直播间", action="添加房间", callback=self.source.setFocus, scene="live_empty")
         )
-        if self._has_following:
-            empty = QLabel("暂无监控的直播间")
-            empty.setObjectName("MetaLabel")
-            self._room_stack.addWidget(empty)
         self._room_stack.setMinimumHeight(240)
         self._rooms_card.body.addWidget(self._room_stack, 1)
         self._content_layout.addWidget(self._rooms_card, 1)
@@ -238,9 +273,43 @@ class LivePage(QWidget):
         self._room_id_label = QLabel()
         self._room_id_label.setObjectName("MetaLabel")
         details.addWidget(self._room_id_label)
-        self._recording_metrics = QLabel()
-        self._recording_metrics.setObjectName("RecordingSummary")
-        self._recording_metrics.setTextFormat(Qt.PlainText)
+        self._recording_metrics = QWidget()
+        metrics = QGridLayout(self._recording_metrics)
+        metrics.setContentsMargins(0, 0, 0, 0)
+        metrics.setSpacing(6)
+        self._metric_values = []
+        for index, caption in enumerate(("已录时长", "已录体积", "已封口片段", "实际编码")):
+            tile = QWidget()
+            tile.setObjectName("TaskMetric")
+            tile.setAttribute(Qt.WA_StyledBackground, True)
+            tile_layout = QVBoxLayout(tile)
+            tile_layout.setContentsMargins(8, 4, 8, 4)
+            tile_layout.setSpacing(2)
+            label = QLabel(caption)
+            label.setObjectName("MetaLabel")
+            tile_layout.addWidget(label)
+            value = ElidedLabel()
+            value.setFont(tabular_font(value.font()))
+            tile_layout.addWidget(value)
+            self._metric_values.append(value)
+            metrics.addWidget(tile, index // 2, index % 2)
+        self._rate_panel = QWidget()
+        self._rate_panel.setObjectName("RecordingRate")
+        self._rate_panel.setAttribute(Qt.WA_StyledBackground, True)
+        chart_layout = QVBoxLayout(self._rate_panel)
+        chart_layout.setContentsMargins(8, 6, 8, 6)
+        chart_layout.setSpacing(4)
+        rate_heading = QHBoxLayout()
+        rate_caption = QLabel("最近 30 秒写入速率")
+        rate_caption.setObjectName("MetaLabel")
+        self._rate_label = QLabel()
+        self._rate_label.setFont(tabular_font(self._rate_label.font()))
+        rate_heading.addWidget(rate_caption, 1)
+        rate_heading.addWidget(self._rate_label)
+        chart_layout.addLayout(rate_heading)
+        self._rate_chart = _RateChart()
+        chart_layout.addWidget(self._rate_chart)
+        details.addWidget(self._rate_panel)
         details.addWidget(self._recording_metrics)
         self._detail = QLabel()
         self._detail.setTextFormat(Qt.PlainText)
@@ -310,7 +379,7 @@ class LivePage(QWidget):
         action_bar.setSpacing(8)
         action_bar.addWidget(self.monitor)
         action_bar.addWidget(buttons, alignment=Qt.AlignRight)
-        details.addWidget(self._action_bar)
+        details.insertWidget(details.indexOf(self._recording_metrics) + 1, self._action_bar)
         self._detail_card.body.addWidget(self._detail_controls)
         self._detail_card.body.addStretch()
         self._content_layout.addWidget(self._detail_card)
@@ -322,17 +391,21 @@ class LivePage(QWidget):
             self.following = LiveFollowingWidget(self.controller, discovery_pool, thumbnails)
             self.following.view_room.connect(self._view_followed_room)
             self.following.shortcut_requested.connect(self._followed_room_shortcut)
-            self.following.rooms_changed.connect(self._sync_room_stack)
-        column.addWidget(self._content, 0 if self.following else 1)
-        if self.following:
-            column.addWidget(self.following)
-            column.addStretch()
+        column.addWidget(self._content, 1)
         self._scroll = scroll_area(body, scroll_edge=True)
+        self.tabs = WorkspaceTabs()
+        self.tabs.addTab(self._scroll, "监控房间")
         if self.following:
-            self.following.grid.set_scroll_area(self._scroll)
+            following_body = QWidget()
+            following_layout = QVBoxLayout(following_body)
+            following_layout.addWidget(self.following)
+            following_layout.addStretch()
+            self._following_scroll = scroll_area(following_body, scroll_edge=True)
+            self.following.grid.set_scroll_area(self._following_scroll)
+            self.tabs.addTab(self._following_scroll, "关注的主播")
         self._scroll.verticalScrollBar().rangeChanged.connect(self._schedule_inline_reveal)
         self._scroll.viewport().installEventFilter(self)
-        root.addWidget(self._scroll, 1)
+        root.addWidget(self.tabs, 1)
         self._notice = Notice()
         self.message = self._notice.label
         root.addWidget(self._notice)
@@ -363,18 +436,37 @@ class LivePage(QWidget):
         except (OSError, ValueError) as exc:
             self.engine_notice.set_message(str(exc), "warning")
 
+    def _configure_engine(self):
+        if self._own_controller:
+            self._settings()
+        else:
+            self.settings_requested.emit("tools")
+
+    def add_history(self, page):
+        self._history_page = page
+        self.tabs.addTab(page, "录制历史")
+
+    def show_history(self):
+        self.tabs.setCurrentWidget(self._history_page)
+
+    def show_rooms(self):
+        self.tabs.setCurrentWidget(self._scroll)
+
     def resizeEvent(self, event):
-        # Both panes include their own padding; the 900px shell stays stacked.
-        narrow = event.size().width() < 880
+        font = self.rooms.fontMetrics()
+        details_width = max(300, font.horizontalAdvance("录制时长 000:00:00 · 监控开启") + 56)
+        table_width = max(470, font.horizontalAdvance("房间名称 状态 000:00:00 00.0 MB 监控开启") + 210)
+        narrow = event.size().width() < details_width + table_width + 72
         self._stacked_details = narrow
         self._content_layout.setDirection(
             QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
         )
-        self._detail_card.setMaximumWidth(16777215 if narrow else 320)
+        self._detail_card.setMaximumWidth(16777215 if narrow else details_width)
         self._detail_toggle.setVisible(narrow)
         self._room_stack.setMinimumHeight(160 if narrow else 200)
-        duration_width = max(80, self.rooms.fontMetrics().horizontalAdvance("000:00:00") + 24)
-        for index, width in ((1, 108), (2, duration_width), (3, 92)):
+        duration_width = max(80, font.horizontalAdvance("000:00:00") + 24)
+        monitor_width = max(100, font.horizontalAdvance("● 开启") + 52)
+        for index, width in ((1, 108), (2, duration_width), (3, 92), (4, monitor_width)):
             self.rooms.horizontalHeader().resizeSection(index, width)
         self._sync_detail_visibility()
         self._update_table_height()
@@ -480,21 +572,14 @@ class LivePage(QWidget):
         height = chrome + sum(self.rooms.rowHeight(i) for i in range(self.rooms.rowCount()))
         # Stacked content scrolls as one page; never nest the room table's scroll.
         self.rooms.setMinimumHeight(max(140, height) if stacked else 140)
-        compact_empty = self._compact_empty_room_list()
-        self._room_stack.setMaximumHeight(40 if compact_empty else 16777215)
         self._room_stack.setMinimumHeight(
-            32 if compact_empty else max(160, height) if stacked and self.rooms.rowCount() else 200
+            max(160, height) if stacked and self.rooms.rowCount() else 200
         )
         if stacked:
             self.rooms.verticalScrollBar().setValue(0)
 
-    def _compact_empty_room_list(self):
-        return not self._rows and self.following is not None and self.following.has_rooms
-
     def _sync_room_stack(self):
-        compact_empty = self._compact_empty_room_list()
-        self._room_stack.setCurrentIndex(0 if self._rows else 2 if compact_empty else 1)
-        self._count.setVisible(not compact_empty)
+        self._room_stack.setCurrentIndex(0 if self._rows else 1)
         self._update_table_height()
 
     def _room_id(self):
@@ -530,15 +615,25 @@ class LivePage(QWidget):
         )
         self.add_button.setText("查询中…" if adding else "添加并监控")
 
-    def _command(self, action):
-        room_id = self._room_id()
+    def _command(self, action, room_id=None):
+        if room_id is None:
+            room_id = self._room_id()
         if room_id is None or not self.service:
-            return
+            return False
         if action in {"start", "enable"} and not self._confirm_copyright():
             self._selection_changed()
-            return
+            return False
         self.controller.command(action, room_id=room_id)
-        self.start_stop.setEnabled(False)
+        if room_id == self._room_id():
+            self.start_stop.setEnabled(False)
+        return True
+
+    def _toggle_room_monitor(self, button, room_id, enabled):
+        if not self._command("enable" if enabled else "disable", room_id):
+            blocked = button.blockSignals(True)
+            button.setChecked(not enabled)
+            button.blockSignals(blocked)
+        button.setText("● 开启" if button.isChecked() else "○ 关闭")
 
     def _start_stop(self):
         row = self._selected_row()
@@ -561,6 +656,7 @@ class LivePage(QWidget):
             self._detail_badge.setText("未选择房间")
             self._detail_badge.set_tone("muted")
             self._quality_fingerprint = None
+            self._rate_chart.set_samples(())
             return
         self._room_name.setText(row["author"] or "未命名直播间")
         self._action_bar.setAccessibleName(f"{row['author'] or row['room_id']}的录制操作")
@@ -571,8 +667,18 @@ class LivePage(QWidget):
         self._detail_badge.set_tone(live_tone(row["state"]))
         self._detail.setText(row["detail"] or "等待直播状态更新")
         self._detail.setVisible(bool(row["detail"] and row["detail"] != row["state_label"]))
-        self._recording_metrics.setText(f"{_size(row['size'])} · {_size(row['speed'])}/s")
-        self._recording_metrics.setVisible(bool(row['size'] or row['speed']))
+        codec = LIVE_CODEC_LABELS.get(row.get("codec"), "待确认")
+        actual_format = row.get("format", "").upper()
+        values = (_duration(row["duration"]), _size(row["size"]),
+                  str(row.get("finalized_segments", 0)), " · ".join(filter(None, (codec, actual_format))))
+        for label, value in zip(self._metric_values, values):
+            label.set_full_text(value)
+        has_recording = bool(row.get("codec") or row.get("session_id") or row["active"])
+        self._recording_metrics.setVisible(has_recording)
+        self._rate_panel.setVisible(has_recording)
+        self._rate_label.setText(f"{_size(row['speed'])}/s")
+        recent = self._rates.get(row["room_id"])
+        self._rate_chart.set_samples(recent[1] if recent else ())
         actual = row.get("active_output_dir") or row["output_dir"]
         self._directory.set_full_text(actual)
         mode = {"default": "跟随全局", "custom": "独立目录", None: "旧目录待核对"}.get(row.get("output_dir_mode"), "独立目录")
@@ -658,6 +764,7 @@ class LivePage(QWidget):
                 room_id=row["room_id"],
                 output_dir=dialog.directory.text().strip(),
                 output_dir_mode=dialog.directory_mode.currentData(),
+                codec_preference=dialog.codec_preference.currentData(),
                 segment_seconds=(
                     row["segment_seconds"]
                     if dialog.segment.value() == row["segment_seconds"] // 60
@@ -666,8 +773,8 @@ class LivePage(QWidget):
             )
 
     def _build_room_settings_dialog(self, row):
-        dialog = WorkflowDialog(f"直播间 {row['room_id']} 设置", "目录与分段设置仅用于此房间。", self, confirm="保存", width=640)
-        dialog.resize(640, 500)
+        dialog = WorkflowDialog(f"直播间 {row['room_id']} 设置", "录制偏好仅用于此房间。", self, confirm="保存", width=640)
+        dialog.resize(640, 580)
         card = SectionCard("录制偏好")
         mode = ComboBox()
         mode.addItem("跟随全局保存目录", "default")
@@ -715,7 +822,13 @@ class LivePage(QWidget):
         segment.setSuffix(" 分钟")
         segment_row, _, _ = stepper(segment)
         card.body.addWidget(FieldRow("分段时长", segment_row))
-        card.body.addWidget(Notice("跟随全局时下次录制用全局目录；独立目录仅用于此房间。录制或收尾时无法保存。"))
+        codec = ComboBox()
+        codec.addItem("AVC", "avc")
+        codec.addItem("优先 AV1", "prefer_av1")
+        codec.setCurrentIndex(max(0, codec.findData(row.get("codec_preference", "avc"))))
+        dialog.codec_preference = codec
+        card.body.addWidget(FieldRow("视频编码", codec))
+        card.body.addWidget(Notice("优先 AV1 时，首段保存前可回退 AVC。首段保存后，本场重连继续使用同一编码。"))
         dialog.body.addWidget(card)
         dialog.body.addStretch()
         notice = dialog.notice
@@ -747,6 +860,10 @@ class LivePage(QWidget):
         selected = self._room_id()
         scroll = self.rooms.verticalScrollBar().value()
         self._rows = rows
+        now = monotonic()
+        room_ids = {row["room_id"] for row in rows}
+        for room_id in self._rates.keys() - room_ids:
+            del self._rates[room_id]
         self.rooms.blockSignals(True)
         if self._inline_row is not None and (
             self._inline_row > len(rows) or rows[self._inline_row - 1]["room_id"] != selected
@@ -755,10 +872,22 @@ class LivePage(QWidget):
         self.rooms.setRowCount(len(rows) + int(self._inline_row is not None))
         for position, row in enumerate(rows):
             index = position + int(self._inline_row is not None and position >= self._inline_row)
+            room_id = row["room_id"]
+            session = row.get("session_id")
+            if session or row["active"]:
+                previous, samples = self._rates.get(room_id, (None, deque(maxlen=32)))
+                if previous != session:
+                    samples.clear()
+                while samples and samples[0][0] < now - 30:
+                    samples.popleft()
+                if not samples or now - samples[-1][0] >= .9:
+                    samples.append((now, max(0, row["speed"])))
+                self._rates[room_id] = session, samples
+            else:
+                self._rates.pop(room_id, None)
             values = [
                 f"{row['author']} · {row['room_id']}\\n{row['title']}",
-                row["state_label"]
-                + ("\\n自动监控" if row["enabled"] else "\\n手动录制"),
+                row["state_label"],
                 _duration(row["duration"]),
                 f"{_size(row['size'])}\\n{_size(row['speed'])}/s",
             ]
@@ -778,6 +907,24 @@ class LivePage(QWidget):
                     item.setData(Qt.UserRole, row["room_id"])
                 elif column == 1:
                     item.setData(STATUS_TONE_ROLE, live_tone(row["state"]))
+            toggle = self.rooms.cellWidget(index, 4)
+            if toggle is None or toggle.property("roomId") != room_id:
+                toggle = QPushButton()
+                toggle.setObjectName("MonitorSwitch")
+                toggle.setCheckable(True)
+                toggle.setFocusPolicy(Qt.StrongFocus)
+                toggle.setProperty("roomId", room_id)
+                toggle.toggled.connect(
+                    lambda enabled, button=toggle, key=room_id: self._toggle_room_monitor(button, key, enabled)
+                )
+                self.rooms.setCellWidget(index, 4, toggle)
+            toggle.setAccessibleName(f"自动监控 · {row['author']} · 房间 {room_id}")
+            toggle.setToolTip("关闭监控将停止本场录制")
+            toggle.blockSignals(True)
+            toggle.setChecked(row["enabled"])
+            toggle.setText("● 开启" if row["enabled"] else "○ 关闭")
+            toggle.setEnabled(self.service is not None and row["state"] != "finalizing")
+            toggle.blockSignals(False)
             self.rooms.setRowHeight(
                 index,
                 max(UI_METRICS.row_height, self.rooms.fontMetrics().height() * 2 + 20),
@@ -796,6 +943,7 @@ class LivePage(QWidget):
         self._selection_changed()
 
     def select_room(self, room_id):
+        self.show_rooms()
         for index in range(self.rooms.rowCount()):
             item = self.rooms.item(index, 0)
             if item is not None and item.data(Qt.UserRole) == room_id:

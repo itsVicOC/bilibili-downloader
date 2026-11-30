@@ -2,6 +2,7 @@
 
 import logging
 import os
+from dataclasses import replace
 from typing import Optional
 
 from PySide6.QtCore import QObject, QRunnable, Signal
@@ -12,7 +13,6 @@ from bilibili_downloader.core.errors import (
     ErrorCategory,
     classify_error,
     redact_sensitive_text,
-    user_error_message,
 )
 from bilibili_downloader.core.models import DownloadItem
 from bilibili_downloader.core.progress import transfer_summary
@@ -34,7 +34,7 @@ class DownloadWorker(QObject):
     error = Signal(int, str)
     cancelled = Signal(int)
     paused = Signal(int)
-    metrics = Signal(int, float, object)
+    metrics = Signal(int, object)
     outcome_saved = Signal(int, object)
     phase = Signal(int, object)
     settled = Signal(int)
@@ -115,8 +115,7 @@ class DownloadWorker(QObject):
                 self.progress.emit(self._download_id, pct, text)
                 self.metrics.emit(
                     self._download_id,
-                    metrics.speed_bytes_per_second if transferring else 0,
-                    metrics.eta_seconds if transferring else None,
+                    metrics if transferring else replace(metrics, speed_bytes_per_second=0, eta_seconds=None),
                 )
 
             outcome = self._service.download(self._item, progress_cb)
@@ -133,14 +132,15 @@ class DownloadWorker(QObject):
                 logger.info("Download cancelled for %s", self._item.video_info.title)
                 self.cancelled.emit(self._download_id)
             else:
-                self.error_category = classify_error(e).category.value
+                details = classify_error(e)
+                self.error_category = details.category.value
                 self.retryable = self.error_category == ErrorCategory.NETWORK.value
                 logger.error(
                     "Download error for %s: %s",
                     self._item.video_info.title,
-                    redact_sensitive_text(e),
+                    details.diagnostic_message if details.request_path else redact_sensitive_text(e),
                 )
-                self.error.emit(self._download_id, user_error_message(e))
+                self.error.emit(self._download_id, details.diagnostic_message)
         finally:
             self._running = False
             self.settled.emit(self._download_id)

@@ -427,6 +427,7 @@ class DiscoveryGrid(QWidget):
         self._thumbnails = thumbnails
         self._images_for = images_for
         self._compact = compact
+        self._column_limit = 4
         thumbnails.changed.connect(self._load_visible)
         self._layout = QGridLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
@@ -470,7 +471,13 @@ class DiscoveryGrid(QWidget):
         if self._compact:
             card_width = max(325, 120 + self.fontMetrics().horizontalAdvance("预览 加入待解析") * 2)
             return 2 if self.width() >= card_width * 2 + self._layout.horizontalSpacing() else 1
-        return 4 if self.width() >= 970 else 3 if self.width() >= 695 else 2
+        columns = 4 if self.width() >= 970 else 3 if self.width() >= 695 else 2
+        return min(self._column_limit, columns)
+
+    def set_column_limit(self, limit):
+        if limit != self._column_limit:
+            self._column_limit = limit
+            self._layout_timer.start(0)
 
     def _visible_cards(self, columns):
         return self._cards

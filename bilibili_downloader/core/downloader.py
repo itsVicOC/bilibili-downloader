@@ -96,10 +96,18 @@ class StreamDownloader:
         self.phase_callback = None
         self.media_ready_callback: Optional[Callable[[str], None]] = None
         self._transfer_metrics = TransferMetrics()
+        self._completed_transfer_bytes = 0
+        self._last_stream = True
 
     @property
     def transfer_metrics(self) -> TransferMetrics:
-        return self._transfer_metrics
+        current = self._transfer_metrics
+        total = self._completed_transfer_bytes + current.total_bytes if self._last_stream and current.total_bytes else 0
+        return TransferMetrics(
+            self._completed_transfer_bytes + current.downloaded_bytes,
+            total, current.speed_bytes_per_second,
+            current.eta_seconds if total else None,
+        )
 
     def _phase(self, stage, label, progress=None):
         if self.phase_callback is not None:
@@ -133,6 +141,8 @@ class StreamDownloader:
         """
         self._cancelled = False
         info = item.video_info
+        self._transfer_metrics = TransferMetrics()
+        self._completed_transfer_bytes = 0
 
         self._phase("prepare", "确认可用规格")
         progress_callback(0.0, "正在获取流地址...")
@@ -216,6 +226,7 @@ class StreamDownloader:
             )
 
             if video_stream is not None:
+                self._last_stream = False
                 self._phase("transfer", "传输视频", 0.0)
                 progress_callback(0.0, "正在下载视频流...")
                 def video_progress(p):
@@ -229,12 +240,15 @@ class StreamDownloader:
                     self._download_stream(video_stream, video_path, video_progress)
                 if self._cancelled:
                     raise RuntimeError("Download cancelled by user")
+                self._completed_transfer_bytes = self._transfer_metrics.downloaded_bytes
                 audio_start = 0.6
                 audio_weight = 0.2
             else:
                 audio_start = 0.0
                 audio_weight = 0.85
 
+            self._last_stream = True
+            self._transfer_metrics = TransferMetrics()
             self._phase("transfer", "传输音频", 0.0)
             progress_callback(audio_start, "正在下载音频流...")
             def audio_progress(p):
@@ -377,6 +391,8 @@ class StreamDownloader:
         self._transfer_metrics = TransferMetrics()
         complete_marker = dest.with_suffix(f"{dest.suffix}.complete")
         if _has_valid_completion_marker(dest, complete_marker):
+            total = dest.stat().st_size
+            self._transfer_metrics = TransferMetrics(downloaded_bytes=total, total_bytes=total)
             progress_callback(1.0)
             return
         urls = _stream_urls(stream)

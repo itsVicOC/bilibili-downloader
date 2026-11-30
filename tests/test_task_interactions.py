@@ -75,6 +75,7 @@ def test_download_details_follow_width_without_replacing_row_state(workspace, qt
 def test_directory_button_follows_text_and_long_path_preserves_selection(workspace, size):
     workspace.resize(*size)
     workspace.show()
+    workspace._on_resolve_success(VideoInfo(bvid="BV1GJ411x7h7", cid=1, title="离线单个预览"), [], [], False)
     for index, bar in enumerate((workspace._download_actions, workspace._batch_page._action_bar)):
         workspace._download_tabs.setCurrentIndex(index)
         if index == 1:

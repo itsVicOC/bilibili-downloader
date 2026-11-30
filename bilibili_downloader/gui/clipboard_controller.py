@@ -5,6 +5,7 @@ import hashlib
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -32,20 +33,21 @@ class ClipboardPrompt(QFrame):
         self.setObjectName("ClipboardPrompt")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setFocusPolicy(Qt.NoFocus)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(8)
+        self._layout = QBoxLayout(QBoxLayout.TopToBottom, self)
+        text = QVBoxLayout()
+        text.setSpacing(3)
         self.title = QLabel()
         self.title.setObjectName("SectionTitle")
         self.title.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.title)
+        text.addWidget(self.title)
         self.summary = ElidedLabel()
-        layout.addWidget(self.summary)
+        text.addWidget(self.summary)
         self.explanation = QLabel()
         self.explanation.setObjectName("MetaLabel")
         self.explanation.setWordWrap(True)
         self.explanation.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.explanation)
+        text.addWidget(self.explanation)
+        self._layout.addLayout(text, 1)
         actions = QHBoxLayout()
         actions.addStretch()
         self.ignore = QPushButton("忽略")
@@ -57,8 +59,15 @@ class ClipboardPrompt(QFrame):
             button.setCursor(Qt.PointingHandCursor)
             button.setAutoDefault(False)
             actions.addWidget(button)
-        layout.addLayout(actions)
+        self._layout.addLayout(actions)
+        self.set_inline(False)
         self.hide()
+
+    def set_inline(self, inline):
+        self._layout.setDirection(QBoxLayout.LeftToRight if inline else QBoxLayout.TopToBottom)
+        horizontal, vertical = (12, 8) if inline else (16, 12)
+        self._layout.setContentsMargins(horizontal, vertical, horizontal, vertical)
+        self._layout.setSpacing(8)
 
 
 class ClipboardController(QObject):
@@ -92,6 +101,7 @@ class ClipboardController(QObject):
         self.prompt.confirm.clicked.connect(self.confirm)
         window._url_input.textChanged.connect(self.refresh_prompt)
         window._batch_page._url_text.textChanged.connect(self.refresh_prompt)
+        window._download_tabs.currentChanged.connect(self.refresh_prompt)
         window._batch_page._resolve_btn.installEventFilter(self)
         window._resolve_btn.installEventFilter(self)
         self.schedule()
@@ -160,11 +170,15 @@ class ClipboardController(QObject):
             self.prompt.title.setText(f"发现 {count} 个 B 站{source_type}")
             self.prompt.summary.set_full_text(candidate.sources[0] + (f" 等 {count} 个来源" if count > 1 else ""))
             occupied = self.window._clipboard_target_occupied(candidate.target)
-            self.prompt.confirm.setText("替换并解析" if occupied else "批量解析" if candidate.target == "batch" else "解析")
+            self.prompt.confirm.setText(
+                "替换并解析" if occupied else "批量解析" if candidate.target == "batch" else
+                "填入并解析" if self._inline() else "解析"
+            )
             self.prompt.explanation.setText(
                 ("短链展开后可能替换单个或批量解析区的现有内容，已加入的任务不受影响。" if candidate.target == "auto" else "将替换对应解析区的现有来源和结果，已加入的下载任务不受影响。") if occupied else
                 "确认后读取作品信息，不会自动加入下载队列。"
             )
+            self.prompt.explanation.setVisible(occupied or not self._inline())
             busy = self.window._clipboard_resolution_busy()
             self.prompt.confirm.setEnabled(not busy)
             self.prompt.confirm.setToolTip("请等待当前解析完成，再确认新来源。" if busy else "")
@@ -176,10 +190,25 @@ class ClipboardController(QObject):
 
     def reposition(self):
         area = self.window._workspace_pages
+        layout = self.window._workspace_layout
+        if self._inline():
+            if layout.indexOf(self.prompt) < 0:
+                self.prompt.setMinimumWidth(0)
+                self.prompt.setMaximumWidth(16777215)
+                layout.insertWidget(0, self.prompt)
+                self.prompt.set_inline(True)
+            return
+        if layout.indexOf(self.prompt) >= 0:
+            layout.removeWidget(self.prompt)
+            self.prompt.setParent(area)
+            self.prompt.set_inline(False)
         width = min(480, max(0, area.width() - 32))
         self.prompt.setFixedWidth(width)
         self.prompt.adjustSize()
         self.prompt.move(max(16, area.width() - width - 16), 16)
+
+    def _inline(self):
+        return self.window._workspace_pages.currentIndex() == 0 and self.window._download_tabs.currentIndex() == 0
 
     def dismiss(self):
         if self.candidate:
@@ -212,6 +241,7 @@ class ClipboardController(QObject):
         self.clipboard.dataChanged.disconnect(self.schedule)
         self.window._url_input.textChanged.disconnect(self.refresh_prompt)
         self.window._batch_page._url_text.textChanged.disconnect(self.refresh_prompt)
+        self.window._download_tabs.currentChanged.disconnect(self.refresh_prompt)
         for menu in self._menus:
             if isValid(menu):
                 menu.aboutToShow.disconnect(self._menu_opened)

@@ -77,7 +77,10 @@ def test_reading_surfaces_keep_contrast_over_wallpaper(qapp, qtbot, tmp_path, th
             assert contrast_ratio(foreground, background) >= 4.5
             assert background == without_text.pixelColor(round(point.x() * dpr), round(point.y() * dpr)).name()
         samples[pattern] = image.pixelColor(round(500 * dpr), round(200 * dpr)).lightness()
-    assert samples["white"] - samples["black"] >= 40
+    assert 4 <= samples["white"] - samples["black"] <= 14
+    stack.backdrop.set_protection(False)
+    unprotected = stack.grab().toImage()
+    assert unprotected.pixelColor(round(500 * dpr), round(200 * dpr)).lightness() != samples["checker"]
     stack.set_background(None)
     QApplication.processEvents()
     assert not stack.backdrop.host.property("customBackground")

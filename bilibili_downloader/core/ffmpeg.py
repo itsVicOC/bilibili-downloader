@@ -238,10 +238,10 @@ class FFmpegManager:
             **_subprocess_window_kwargs(),
         )
         info = result.stderr.decode("utf-8", errors="replace")
-        video = re.search(r"Video: ([^,\n]+),\s*([^,\n]+),\s*(\d+x\d+)", info)
+        video = re.search(r"Video: (\w+)\b([^\n]*?),\s*(\d+x\d+)\b", info)
         audio = re.search(r"Audio: ([^,\n]+),\s*(\d+) Hz,\s*([^,\n]+)", info)
-        if not video or not video[1].startswith("h264 "):
-            raise ValueError("无法确认 H.264 视频参数，暂不能无损合并")
+        if not video or video[1] not in {"h264", "av1"} or "," not in video[2]:
+            raise ValueError("无法确认 AVC 或 AV1 视频参数，暂不能无损合并")
         if "Audio:" in info and (not audio or not audio[1].startswith("aac ")):
             raise ValueError("无法确认 AAC 音频参数，暂不能无损合并")
         return (*video.groups(), audio.groups() if audio else None)
@@ -288,13 +288,7 @@ class FFmpegManager:
                 timeout=5, **_subprocess_window_kwargs(),
             )
             demuxers = (formats.stdout + formats.stderr).decode("utf-8", errors="replace")
-            filters = subprocess.run(
-                [str(exe), "-hide_banner", "-bsfs"], capture_output=True,
-                timeout=5, **_subprocess_window_kwargs(),
-            )
-            if (formats.returncode or filters.returncode
-                    or not re.search(r"\bD\s+concat\b", demuxers)
-                    or b"h264_mp4toannexb" not in filters.stdout + filters.stderr):
+            if formats.returncode or not re.search(r"\bD\s+concat\b", demuxers):
                 return False, "当前 FFmpeg 缺少直播拼接支持，请更新 full 包或选择完整 FFmpeg"
             output.parent.mkdir(parents=True, exist_ok=True)
             required = int(sum(p.stat().st_size for p in sources) * 2.1) + minimum_free_bytes
@@ -318,7 +312,17 @@ class FFmpegManager:
                     )
                     if not ok:
                         return False, f"片段 {index}（{source.name}）处理失败：{error}"
-                    current = cls._live_stream_signature(normalized, str(exe))
+                    try:
+                        current = cls._live_stream_signature(normalized, str(exe))
+                    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                        return False, f"片段 {index}（{source.name}）参数检查失败：{exc}"
+                    if signature is None and current[0] == "h264":
+                        filters = subprocess.run(
+                            [str(exe), "-hide_banner", "-bsfs"], capture_output=True,
+                            timeout=5, **_subprocess_window_kwargs(),
+                        )
+                        if filters.returncode or b"h264_mp4toannexb" not in filters.stdout + filters.stderr:
+                            return False, "当前 FFmpeg 缺少 AVC 拼接所需的位流过滤器，请更新 full 包或选择完整 FFmpeg"
                     if signature is not None and current != signature:
                         return False, f"片段 {index}（{source.name}）与首段的编码、分辨率或音频参数不兼容，无法无损合并"
                     signature = current

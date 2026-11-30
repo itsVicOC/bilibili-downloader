@@ -149,8 +149,9 @@ def test_sidebar_groups_settings_above_the_companion(workspace, qtbot):
     workspace.show()
     QApplication.processEvents()
     assert workspace._settings_nav.y() > workspace._tasks_nav.y()
-    assert workspace._settings_nav.geometry().bottom() < workspace._mascot_card.y()
-    qtbot.waitUntil(lambda: workspace._mode_button.geometry().bottom() < workspace._header_login.y(), timeout=1000)
+    assert workspace._settings_nav.geometry().bottom() < workspace._sidebar_dock.y()
+    qtbot.waitUntil(lambda: workspace._mode_row.geometry().bottom() < workspace._header_login.y(), timeout=1000)
+    assert workspace._mascot_card.parentWidget() is workspace._sidebar_dock
     workspace.resize(900, 640)
     QApplication.processEvents()
     assert not workspace._mode_button.text()
@@ -308,7 +309,7 @@ def test_compact_header_aligns_with_content_and_keeps_page_actions(workspace, qt
     corner = workspace.grab().toImage()
     dpr = corner.devicePixelRatio()
     assert corner.pixelColor(round(4 * dpr), round(55 * dpr)) == corner.pixelColor(round(4 * dpr), round(56 * dpr))
-    for index in range(4):
+    for index in range(workspace._workspace_pages.count()):
         workspace._show_workspace(index)
         QApplication.processEvents()
         header = workspace._header_stack.currentWidget()
@@ -318,14 +319,13 @@ def test_compact_header_aligns_with_content_and_keeps_page_actions(workspace, qt
         assert header.title.mapTo(workspace, QPoint(0, 0)).x() == workspace._sidebar.width() + 24
     workspace._show_workspace(1)
     header = workspace._header_stack.currentWidget()
-    history = header.actions.itemAt(0).widget()
-    settings = header.actions.itemAt(1).widget()
-    assert history.isVisible() and settings.isVisible()
+    settings = header.actions.itemAt(0).widget()
+    assert settings.isVisible()
     assert settings.geometry().right() <= header.width() - workspace._chrome.header_margins[2]
-    qtbot.mouseClick(history, Qt.LeftButton)
-    assert workspace._workspace_pages.currentIndex() == 2
-    assert workspace._task_page.tabs.currentIndex() == 2
-    workspace._show_workspace(1)
+    tabs = workspace._live_page.tabs
+    qtbot.mouseClick(tabs.tabBar(), Qt.LeftButton, pos=tabs.tabBar().tabRect(2).center())
+    assert workspace._workspace_pages.currentIndex() == 1
+    assert tabs.currentWidget() is workspace._task_page.history_page
     qtbot.mouseClick(settings, Qt.LeftButton)
     assert workspace._settings_page.current_section == SettingsSection.LIVE
 
@@ -346,7 +346,7 @@ def test_header_blank_space_drags_and_double_clicks_without_affecting_actions(wo
     moves.clear()
     qtbot.mouseClick(header.actions.itemAt(0).widget(), Qt.LeftButton)
     assert not moves
-    assert workspace._workspace_pages.currentIndex() == 2
+    assert workspace._workspace_pages.currentIndex() == 3
     qtbot.mouseClick(workspace._sidebar, Qt.LeftButton, pos=QPoint(4, 40))
     assert moves == [True]
     moves.clear()

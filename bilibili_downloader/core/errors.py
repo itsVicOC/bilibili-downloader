@@ -10,6 +10,7 @@ import httpx
 
 from bilibili_downloader.api.auth import AUTH_COOKIE_NAMES
 from bilibili_downloader.api.client import BilibiliAPIError
+from bilibili_downloader.api.endpoints import NAV_ENDPOINT, PLAYURL_ENDPOINT
 from bilibili_downloader.api.pgc import BangumiAccessError, BangumiAccessReason
 
 
@@ -34,10 +35,17 @@ class ErrorDetails:
     category: ErrorCategory
     message: str
     suggestion: str
+    request_path: str = ""
 
     @property
     def user_message(self) -> str:
         return f"{self.message}\n建议：{self.suggestion}"
+
+    @property
+    def diagnostic_message(self) -> str:
+        if not self.request_path:
+            return self.user_message
+        return f"{self.message}\n请求路径：{self.request_path}\n建议：{self.suggestion}"
 
 
 _URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
@@ -108,6 +116,18 @@ def classify_error(error: BaseException) -> ErrorDetails:
         )
     if isinstance(error, httpx.HTTPStatusError):
         status = error.response.status_code
+        if status == 412:
+            url = error.request.url
+            if url.scheme == "https" and url.host == "api.bilibili.com" and url.path in (
+                NAV_ENDPOINT, PLAYURL_ENDPOINT,
+            ):
+                return ErrorDetails(
+                    ErrorCategory.RATE_LIMIT,
+                    "B 站暂时拒绝了请求（HTTP 412）。",
+                    "如果使用手动填写的 Cookie，可尝试重新扫码登录后再试。"
+                    "若仍然失败，请降低并发，稍后手动重试。",
+                    request_path=url.path,
+                )
         if status in {401, 403}:
             return ErrorDetails(
                 ErrorCategory.PERMISSION,

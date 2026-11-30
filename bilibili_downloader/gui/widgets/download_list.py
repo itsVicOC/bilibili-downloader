@@ -38,7 +38,12 @@ from bilibili_downloader.core.progress import transfer_summary
 from bilibili_downloader.gui.resources.styles import (
     UI_METRICS,
 )
-from bilibili_downloader.gui.widgets.components import PopupMenu, line_icon, palette
+from bilibili_downloader.gui.widgets.components import (
+    PopupMenu,
+    line_icon,
+    palette,
+    tabular_font,
+)
 from bilibili_downloader.gui.widgets.motion import StateTransition
 from bilibili_downloader.gui.widgets.row_hover import (
     RowDelegate,
@@ -53,6 +58,7 @@ ACTION_CELL_PADDING = 12
 STATUS_TONE_ROLE = Qt.UserRole + 1
 STATUS_PHASE_ROLE = Qt.UserRole + 2
 STATUS_METRICS_ROLE = Qt.UserRole + 3
+COVER_URL_ROLE = Qt.UserRole + 4
 
 _TABLE_BUTTON_NAMES = {
     "SubtleButton": "TableSubtleButton",
@@ -88,6 +94,17 @@ class _TitleDelegate(QStyledItemDelegate):
             return
         painter.save()
         painter.setClipRect(rect, Qt.IntersectClip)
+        cover = index.data(COVER_URL_ROLE)
+        thumbnails = self.parent().thumbnails
+        if cover and thumbnails is not None and rect.width() >= 104:
+            frame = QRect(rect.left(), rect.center().y() - 13, 48, 27)
+            pixmap = thumbnails.resolve((cover,))
+            painter.fillRect(frame, QColor(palette(opt.widget).control_fill))
+            if pixmap:
+                image = pixmap.scaled(frame.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                crop = QRect((image.width() - 48) // 2, (image.height() - 27) // 2, 48, 27)
+                painter.drawPixmap(frame, image, crop)
+            rect.adjust(56, 0, 0, 0)
         painter.setFont(opt.font)
         painter.setPen(QColor(palette(opt.widget).text))
         metrics = painter.fontMetrics()
@@ -103,14 +120,15 @@ class _TitleDelegate(QStyledItemDelegate):
 
 
 class _SpecificationDelegate(QStyledItemDelegate):
-    """Keep media specifications readable without a separate badge per row."""
+    """Paint compact media chips without adding widgets to every row."""
 
     def paint(self, painter, option, index):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         text, opt.text = opt.text, ""
         style = opt.widget.style() if opt.widget else QApplication.style()
-        style.drawControl(QStyle.CE_ItemViewItem, row_option(opt, index), painter, opt.widget)
+        opt = row_option(opt, index)
+        style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
         painter.save()
         p = palette(opt.widget)
         font = QFont(opt.font)
@@ -118,10 +136,20 @@ class _SpecificationDelegate(QStyledItemDelegate):
         painter.setFont(font)
         lines = text.splitlines()[:2]
         metrics = painter.fontMetrics()
-        rect = opt.rect.adjusted(3, 0, -3, 0)
-        painter.setPen(QColor(p.muted))
-        label = "\n".join(metrics.elidedText(line, Qt.ElideRight, rect.width()) for line in lines)
-        painter.drawText(rect, Qt.AlignCenter, label)
+        height = metrics.height() + 4
+        top = opt.rect.center().y() - (height * len(lines) + 3 * (len(lines) - 1)) // 2
+        painter.setRenderHint(QPainter.Antialiasing)
+        for line in lines:
+            label = metrics.elidedText(line, Qt.ElideRight, max(0, opt.rect.width() - 12))
+            width = metrics.horizontalAdvance(label) + 8
+            badge = QRectF(opt.rect.center().x() - width / 2, top, width, height)
+            if not opt.state & (QStyle.State_MouseOver | QStyle.State_Selected):
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(p.surface_raised))
+                painter.drawRoundedRect(badge, height / 2, height / 2)
+            painter.setPen(QColor(p.muted))
+            painter.drawText(badge, Qt.AlignCenter, label)
+            top += height + 3
         painter.restore()
 
 
@@ -152,7 +180,7 @@ class _ReadableProgressBar(QProgressBar):
         painter.setRenderHint(QPainter.Antialiasing)
         text = f"{max(0, self.value())}%"
         painter.setPen(QColor(p.text))
-        painter.setFont(self.font())
+        painter.setFont(tabular_font(self.font()))
         number_width = painter.fontMetrics().horizontalAdvance("100%") + 4
         number = self.rect().adjusted(self.width() - number_width, 0, 0, 0)
         painter.drawText(number, Qt.AlignRight | Qt.AlignVCenter, text)
@@ -336,14 +364,18 @@ class DownloadListWidget(RowHoverTable):
     copy_requested = Signal(int)
     content_state_changed = Signal(bool)
 
-    def __init__(self):
+    def __init__(self, thumbnails=None):
         super().__init__()
+        self.thumbnails = thumbnails
+        if thumbnails is not None:
+            thumbnails.changed.connect(lambda _url: self.viewport().update())
         self._next_id = 0
         self._workers = {}  # download_id -> worker reference
         self._items = {}  # download_id -> DownloadItem snapshot
         self._id_to_row = {}  # download_id -> current row index
         self._states = {}  # download_id -> TaskStatus
         self._outcomes = {}
+        self.transfer_metrics = {}
         self._output_paths = {}  # download_id -> completed media path
         self.removing_ids = set()
         self._placeholder_active = False
@@ -352,6 +384,7 @@ class DownloadListWidget(RowHoverTable):
         self.selection.changed.connect(self.itemSelectionChanged.emit)
 
     def _setup_ui(self):
+        self.setObjectName("DownloadQueue")
         self.setAccessibleName("下载任务列表")
         self.setColumnCount(5)
         self.setHorizontalHeaderLabels(["作品", "规格", "进度", "状态", "操作"])
@@ -365,10 +398,8 @@ class DownloadListWidget(RowHoverTable):
         self.horizontalHeader().resizeSection(2, 210)
         # The operation column fits two localized action buttons without clipping.
         self.horizontalHeader().setSectionResizeMode(4, QHeaderView.Fixed)
-        self.horizontalHeader().resizeSection(
-            4,
-            ACTION_BUTTON_MIN_WIDTH * 2 + ACTION_BUTTON_GAP + ACTION_CELL_PADDING * 2,
-        )
+        self._action_width = ACTION_BUTTON_MIN_WIDTH * 2 + ACTION_BUTTON_GAP + ACTION_CELL_PADDING * 2
+        self.horizontalHeader().resizeSection(4, self._action_width)
         self.verticalHeader().setVisible(False)
         self.verticalHeader().setDefaultSectionSize(UI_METRICS.row_height)
         self.verticalHeader().setMinimumSectionSize(UI_METRICS.row_height)
@@ -392,6 +423,7 @@ class DownloadListWidget(RowHoverTable):
         status_text: str = "",
         output_path: str | None = None,
         warnings: list[str] | None = None,
+        error: str | None = None,
     ) -> int:
         """Add a download item to the table. Returns a stable download ID."""
         self._clear_placeholder()
@@ -410,6 +442,7 @@ class DownloadListWidget(RowHoverTable):
         title_item = SelectionItem(item.display_title, self.selection, download_id)
         title_item.setToolTip(item.display_title + f"\n{'仅音频' if item.output_mode == OutputMode.AUDIO else '视频'}\n" + str(Path(item.output_dir or "") / item.relative_output_path))
         title_item.setData(Qt.UserRole, download_id)
+        title_item.setData(COVER_URL_ROLE, item.video_info.cover_url)
         self.selection.state.order.append(download_id)
         self.selection._keys.add(download_id)
         self.selection.state.visible.add(download_id)
@@ -456,6 +489,10 @@ class DownloadListWidget(RowHoverTable):
         status_item.setToolTip(status_text or _status_label(status))
         if warnings:
             status_item.setToolTip("\n".join(warnings))
+        if status == TaskStatus.FAILED and error:
+            summary = error.split("\n", 1)[0]
+            status_item.setText(f"失败：{summary}")
+            status_item.setToolTip(error)
         self.setItem(row, 3, status_item)
 
         self._set_actions(download_id, status)
@@ -573,12 +610,14 @@ class DownloadListWidget(RowHoverTable):
                 item.setData(STATUS_METRICS_ROLE, None)
             item.setData(STATUS_PHASE_ROLE, label)
 
-    def update_transfer_metrics(self, download_id, speed, eta):
+    def update_transfer_metrics(self, download_id, metrics):
         row = self._row_for(download_id)
         if row is not None and (item := self.item(row, 3)):
-            item.setData(STATUS_METRICS_ROLE, transfer_summary(speed, eta))
+            self.transfer_metrics[download_id] = metrics
+            item.setData(STATUS_METRICS_ROLE, transfer_summary(metrics.speed_bytes_per_second, metrics.eta_seconds))
 
     def mark_downloading(self, download_id: int):
+        self.transfer_metrics.pop(download_id, None)
         self._states[download_id] = TaskStatus.DOWNLOADING
         row = self._row_for(download_id)
         if row is not None:
@@ -653,7 +692,8 @@ class DownloadListWidget(RowHoverTable):
 
         status_item = self.item(row, 3)
         if status_item:
-            status_item.setText(f"失败：{error}")
+            summary = error.split("\n", 1)[0]
+            status_item.setText(f"失败：{summary}")
             status_item.setData(STATUS_TONE_ROLE, "danger")
             status_item.setToolTip(error)
 
@@ -756,6 +796,7 @@ class DownloadListWidget(RowHoverTable):
         self._states.pop(download_id, None)
         self._output_paths.pop(download_id, None)
         self._outcomes.pop(download_id, None)
+        self.transfer_metrics.pop(download_id, None)
         self.removing_ids.discard(download_id)
         self.selection.state.selected.discard(download_id)
         self.selection._keys.discard(download_id)
@@ -829,10 +870,11 @@ class DownloadListWidget(RowHoverTable):
             self._placeholder_active = False
             self.content_state_changed.emit(True)
 
-    @staticmethod
-    def _column_widths(width):
+    def _column_widths(self, width):
         narrow = width < 900
-        return (60 if narrow else 82, max(132, min(232, round(width * .17))), 146 if narrow else 186)
+        font = self.fontMetrics()
+        spec = max(64 if narrow else 82, font.horizontalAdvance("1080P") + 14, font.horizontalAdvance("Hi-Res") + 14)
+        return (spec, max(124, min(232, round(width * .17))), 146 if narrow else 186)
 
     def fits_detail_layout(self, width):
         header = self.horizontalHeader()
@@ -843,8 +885,15 @@ class DownloadListWidget(RowHoverTable):
 
     def resizeEvent(self, event):
         """Keep progress useful without starving title text on compact windows."""
+        header = self.horizontalHeader()
+        current = header.sectionSize(4)
+        action_width = max(ACTION_BUTTON_MIN_WIDTH * 2 + ACTION_BUTTON_GAP + ACTION_CELL_PADDING * 2,
+                           self.fontMetrics().horizontalAdvance("打开目录更多") + 70)
+        if current < action_width or current == self._action_width:
+            self._action_width = action_width
+            header.resizeSection(4, action_width)
         for index, width in enumerate(self._column_widths(event.size().width()), start=1):
-            self.horizontalHeader().resizeSection(index, width)
+            header.resizeSection(index, width)
         font_height = self.fontMetrics().height()
         self.verticalHeader().setDefaultSectionSize(max(UI_METRICS.row_height, font_height * 2 + 12))
         super().resizeEvent(event)
