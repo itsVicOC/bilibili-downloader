@@ -454,8 +454,13 @@ class LivePage(QWidget):
 
     def resizeEvent(self, event):
         font = self.rooms.fontMetrics()
-        details_width = max(300, font.horizontalAdvance("录制时长 000:00:00 · 监控开启") + 56)
-        table_width = max(470, font.horizontalAdvance("房间名称 状态 000:00:00 00.0 MB 监控开启") + 210)
+        status_width = max(108, font.horizontalAdvance("等待开播") + 24)
+        duration_width = max(80, font.horizontalAdvance("000:00:00") + 24)
+        monitor_width = max(100, font.horizontalAdvance("● 开启") + 52)
+        title_width = max(120, font.horizontalAdvance("城市漫游") + 36)
+        details_width = max(300, font.horizontalAdvance("已录时长 000:00:00") + 112)
+        # Base docking on the columns that are visible in the room list.
+        table_width = max(470, title_width + status_width + duration_width + monitor_width + 40)
         narrow = event.size().width() < details_width + table_width + 72
         self._stacked_details = narrow
         self._content_layout.setDirection(
@@ -464,9 +469,7 @@ class LivePage(QWidget):
         self._detail_card.setMaximumWidth(16777215 if narrow else details_width)
         self._detail_toggle.setVisible(narrow)
         self._room_stack.setMinimumHeight(160 if narrow else 200)
-        duration_width = max(80, font.horizontalAdvance("000:00:00") + 24)
-        monitor_width = max(100, font.horizontalAdvance("● 开启") + 52)
-        for index, width in ((1, 108), (2, duration_width), (3, 92), (4, monitor_width)):
+        for index, width in ((1, status_width), (2, duration_width), (4, monitor_width)):
             self.rooms.horizontalHeader().resizeSection(index, width)
         self._sync_detail_visibility()
         self._update_table_height()

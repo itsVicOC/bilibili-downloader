@@ -16,6 +16,7 @@ from bilibili_downloader.gui.dialogs.background_gallery import BackgroundGallery
 from bilibili_downloader.gui.dialogs.batch_dialog import BatchDialog
 from bilibili_downloader.gui.dialogs.login_dialog import LoginDialog
 from bilibili_downloader.gui.dialogs.settings_dialog import SettingsDialog
+from bilibili_downloader.gui.resources import load_stylesheet
 from bilibili_downloader.gui.resources.styles import UI_METRICS
 from bilibili_downloader.gui.resources.theme import ThemeManager
 from bilibili_downloader.gui.settings_sections import SettingsSection
@@ -115,7 +116,10 @@ def test_failed_parse_invalidates_old_result_and_explains_disabled_action(worksp
     assert workspace._video_info._state_label.text() == "结果已失效"
 
 
-def test_live_details_stay_beside_list_then_collapse_in_narrow_window(workspace):
+@pytest.mark.parametrize("font_scale", [1, 1.5])
+def test_live_details_stay_beside_list_then_collapse_in_narrow_window(workspace, qapp, restore_theme, font_scale):
+    if font_scale != 1:
+        qapp.setStyleSheet(load_stylesheet(False, font_scale))
     page = workspace._live_page
     workspace._live_controller.service.rows = [room()]
     workspace._live_controller.refresh()
