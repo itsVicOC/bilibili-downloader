@@ -1897,7 +1897,7 @@ def _capture_download_management(app, theme, window, temp_root):
                 page = window._library_page
                 assert page.tools.geometry().right() <= page.width()
                 assert page.table.viewport().height() >= 60
-                assert window._task_page.tabs.count() == 4
+                assert window._task_page.tabs.currentWidget() is page
             # Inspect concise feedback, attachments and large destructive-action lists.
             window.resize(900, 640)
             page.table.clearSelection()
