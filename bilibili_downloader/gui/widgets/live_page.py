@@ -165,6 +165,7 @@ class LivePage(QWidget):
         self._quality_fingerprint = None
         self._inline_row = None
         self._pending_inline_reveal = False
+        self._inline_reveal_settled = False
         self._inline_reveal_timer = QTimer(self)
         self._inline_reveal_timer.setSingleShot(True)
         self._inline_reveal_timer.setInterval(16)
@@ -498,6 +499,7 @@ class LivePage(QWidget):
 
     def _schedule_inline_reveal(self, *_args):
         if self._pending_inline_reveal:
+            self._inline_reveal_settled = False
             self._inline_reveal_timer.start()
 
     def _reveal_inline_actions(self):
@@ -517,7 +519,14 @@ class LivePage(QWidget):
                 self._schedule_inline_reveal()
             else:
                 visible = self._action_bar.visibleRegion().boundingRect()
-                self._pending_inline_reveal = not visible.contains(self._action_bar.rect())
+                if not visible.contains(self._action_bar.rect()):
+                    self._inline_reveal_settled = False
+                elif self._inline_reveal_settled:
+                    self._pending_inline_reveal = False
+                else:
+                    # Confirm visibility after queued layout and scrollbar updates.
+                    self._inline_reveal_settled = True
+                    self._inline_reveal_timer.start()
 
     def _place_inline_detail(self, index):
         if index == self._inline_row:
@@ -552,7 +561,7 @@ class LivePage(QWidget):
             if watched is self._detail_card and kind == QEvent.LayoutRequest:
                 self._update_table_height()
                 self._schedule_inline_reveal()
-            elif watched is self._action_bar and kind in (QEvent.Move, QEvent.Resize):
+            elif watched is self._action_bar and kind in (QEvent.LayoutRequest, QEvent.Move, QEvent.Resize):
                 self._schedule_inline_reveal()
             elif watched is self._scroll.viewport() and kind == QEvent.Resize:
                 self._schedule_inline_reveal()
