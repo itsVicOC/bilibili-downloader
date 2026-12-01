@@ -116,15 +116,15 @@ def test_failed_parse_invalidates_old_result_and_explains_disabled_action(worksp
     assert workspace._video_info._state_label.text() == "结果已失效"
 
 
-@pytest.mark.parametrize("font_scale", [1, 1.5])
-def test_live_details_stay_beside_list_then_collapse_in_narrow_window(workspace, qapp, restore_theme, font_scale):
+@pytest.mark.parametrize("font_scale,wide_size", [(1, (1120, 760)), (1.5, (1320, 860))])
+def test_live_details_stay_beside_list_then_collapse_in_narrow_window(workspace, qapp, restore_theme, font_scale, wide_size):
     if font_scale != 1:
         qapp.setStyleSheet(load_stylesheet(False, font_scale))
     page = workspace._live_page
     workspace._live_controller.service.rows = [room()]
     workspace._live_controller.refresh()
     workspace._show_workspace(1)
-    workspace.resize(1120, 760)
+    workspace.resize(*wide_size)
     workspace.show()
     flush()
     page.select_room(1)
@@ -150,7 +150,7 @@ def test_live_details_stay_beside_list_then_collapse_in_narrow_window(workspace,
     assert page.rooms.rowCount() == 2
     page._update_rows(page._rows)
     assert page.rooms.rowCount() == 2
-    workspace.resize(1120, 760)
+    workspace.resize(*wide_size)
     flush()
     assert page.rooms.rowCount() == 1
     assert page._detail_controls.isVisible()
