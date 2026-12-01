@@ -558,15 +558,18 @@ class SettingsDialog(AppDialog):
         self._controls["appearance.glass_blur"] = self._glass_blur
         self._glass_blur.setToolTip("所有工作区共用，保存后应用")
         self._glass_blur.valueChanged.connect(self._sync_glass_blur)
-        mode_card.body.addWidget(self._glass_blur)
-        appearance.insertWidget(0, mode_card)
-        glass = SectionCard()
-        self._glass_card = glass
         protect = CheckBox("高可读玻璃")
         protect.setToolTip("加深壁纸上文字区域的底色，保存后应用到所有工作区。")
         self._controls["appearance.high_readability_glass"] = protect
         protect.toggled.connect(self._sync_workspace_preview)
-        glass.body.addWidget(protect)
+        glass_controls = QHBoxLayout()
+        glass_controls.setSpacing(16)
+        glass_controls.addWidget(self._glass_blur, 1)
+        glass_controls.addWidget(protect)
+        mode_card.body.addLayout(glass_controls)
+        appearance.insertWidget(0, mode_card)
+        glass = SectionCard()
+        self._glass_card = glass
         self._preview_workspace = ComboBox()
         self._preview_workspace.setAccessibleName("外观预览工作区")
         self._preview_pickers = QStackedWidget()

@@ -235,6 +235,8 @@ def test_enlarged_preview_uses_unsaved_workspace_and_keeps_aspect_ratio(workspac
     from bilibili_downloader.gui.dialogs.workflow import WorkflowDialog
     from bilibili_downloader.gui.widgets.appearance_preview import WorkspacePreview
 
+    workspace.menuBar().setNativeMenuBar(False)
+    workspace.menuBar().show()
     workspace.resize(900, 640)
     workspace.show()
     workspace._show_settings_tab(SettingsSection.APPEARANCE)

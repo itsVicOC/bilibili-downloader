@@ -52,6 +52,7 @@ from bilibili_downloader.gui.widgets.components import (
     tabular_font,
 )
 from bilibili_downloader.gui.widgets.download_list import (
+    QUEUE_SEARCH_ROLE,
     STATUS_TONE_ROLE,
     _StatusDelegate,
 )
@@ -394,7 +395,6 @@ class TaskPage(QWidget):
     def refresh_downloads(self, *_args):
         key = self.filter.currentData()
         query = self.search.text().strip().casefold()
-        count = 0
         visible_ids = []
         selection = self.downloads.selection.state
         self._download_reviewing = selection.reviewing
@@ -404,7 +404,7 @@ class TaskPage(QWidget):
             row = self.downloads._row_for(task_id)
             if row is None:
                 continue
-            status_item = self.downloads.item(row, 3)
+            status_item = self.downloads.item(row, 3) if key == "attention" else None
             warning = status_item and status_item.data(STATUS_TONE_ROLE) == "warning"
             visible = (
                 key == "all"
@@ -417,21 +417,21 @@ class TaskPage(QWidget):
                 or (key == "completed" and state == TaskStatus.COMPLETED)
                 or (key == "attention" and (state == TaskStatus.FAILED or warning))
             )
-            item = self.downloads.get_item(task_id)
-            if query and item:
-                info = item.video_info
-                haystack = " ".join((item.display_title, info.bvid, info.author, info.owner_name,
-                                     info.collection_title, item.filename,
-                                     self.downloads._output_paths.get(task_id, ""))).casefold()
-                visible = visible and query in haystack
             if selection.reviewing:
                 visible = task_id in selection.selected
-            self.downloads.setRowHidden(row, not visible)
+            elif visible and query:
+                title = self.downloads.item(row, 0)
+                if title:
+                    search_text = title.data(QUEUE_SEARCH_ROLE) or ""
+                    output_path = self.downloads._output_paths.get(task_id, "")
+                    visible = query in search_text + " " + output_path.casefold()
+            hidden = not visible
+            if self.downloads.isRowHidden(row) != hidden:
+                self.downloads.setRowHidden(row, hidden)
             if visible:
                 visible_ids.append(task_id)
-            count += bool(visible)
         total = len(self.downloads._states)
-        self._download_stack.setCurrentIndex(1 if not total else 0 if count else 2)
+        self._download_stack.setCurrentIndex(1 if not total else 0 if visible_ids else 2)
         self.downloads.selection.set_visible(visible_ids)
         self.selection_bar.update_state(selection)
         self._download_selection()

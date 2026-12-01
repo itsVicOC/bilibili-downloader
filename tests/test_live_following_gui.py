@@ -109,10 +109,17 @@ def test_followed_live_scroll_renders_current_page_before_fetching_another(works
     page.tabs.setCurrentIndex(1)
     qtbot.waitUntil(lambda: len(follow.grid._cards) == 8)
     grid = follow.grid
-    qtbot.waitUntil(lambda: bool(grid._widgets))
+
+    def first_screen_ready():
+        if grid._layout_timer.isActive():
+            return False
+        visible_covers = {widget.card.images[0] for widget in grid._widgets if grid.in_viewport(widget.cover)}
+        return bool(visible_covers) and visible_covers <= covers
+
+    qtbot.waitUntil(first_screen_ready)
     first_row = grid._widgets.copy()
-    qtbot.waitUntil(lambda: len(covers) == len(first_row))
     assert 0 < len(first_row) < 8
+    assert 0 < len(covers) < 8 and requests == [1]
     bar = page._following_scroll.verticalScrollBar()
     previous_maximum = bar.maximum()
     if previous_maximum:

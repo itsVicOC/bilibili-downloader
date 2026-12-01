@@ -2641,9 +2641,9 @@ def main(argv=None) -> int:
         for dark in (False, True):
             theme.apply_theme(dark)
             mode = "dark" if dark else "light"
-            page._scroll.ensureWidgetVisible(page.following.grid, 0, 10)
+            page._following_scroll.ensureWidgetVisible(page.following.grid, 0, 10)
             _save_widget(app, window, f"biliflow-live-following-{mode}.png")
-        page._scroll.verticalScrollBar().setValue(0)
+        page._following_scroll.verticalScrollBar().setValue(0)
         page.following.set_account(None)
         window._set_login_status_label("未登录", "MutedLabel")
         for name in ("tasks", "batch", "settings"):

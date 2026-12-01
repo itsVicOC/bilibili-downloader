@@ -537,7 +537,10 @@ class LibraryPage(QWidget):
         view = self._views[self.view_mode]
         had_focus = self.browser.currentWidget().hasFocus()
         self._updating_view = True
-        self.table.blockSignals(True)
+        signals_blocked = self.table.blockSignals(True)
+        list_updates = view is self.table and self.table.updatesEnabled()
+        if list_updates:
+            self.table.setUpdatesEnabled(False)
         self._reset_thumbnails()
         try:
             self.browser.setCurrentWidget(view)
@@ -561,7 +564,9 @@ class LibraryPage(QWidget):
             if had_focus and view.isVisible():
                 view.setFocus()
         finally:
-            self.table.blockSignals(False)
+            if list_updates:
+                self.table.setUpdatesEnabled(True)
+            self.table.blockSignals(signals_blocked)
             self._updating_view = False
         view.viewport().update()
 

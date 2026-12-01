@@ -207,3 +207,21 @@ def test_hover_rehits_after_filter_scroll_and_deletion(workspace, qtbot):
     table.remove_item(hovered)
     flush()
     assert table._row_hover.index.row() == table.indexAt(point).row()
+
+
+def test_row_hover_stays_on_the_task_while_its_menu_is_open(workspace, qtbot):
+    table = workspace._download_list
+    table.add_item(DownloadItem(video_info=VideoInfo(bvid="BVfixture", title="作品")),
+                   download_id=1, status=TaskStatus.PAUSED)
+    workspace._show_tasks(0)
+    activate(workspace, qtbot)
+    row = table._row_for(1)
+    button = next(button for button in table.cellWidget(row, 4).findChildren(QPushButton) if button.menu())
+    menu = button.menu()
+    menu.popup(button.mapToGlobal(button.rect().bottomLeft()))
+    qtbot.waitUntil(menu.isVisible)
+    assert table._row_hover.matches(table.model().index(row, 0))
+    table._row_hover.sync()
+    assert table._row_hover.matches(table.model().index(row, 4))
+    menu.hide()
+    qtbot.waitUntil(lambda: not table._row_hover._pinned.isValid())

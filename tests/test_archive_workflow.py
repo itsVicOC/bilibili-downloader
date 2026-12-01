@@ -420,12 +420,19 @@ def test_page_search_preserves_explicit_hidden_selection(qtbot):
 
 def test_queue_search_and_bulk_scope_are_consistent(workspace):
     for n, title in enumerate(("猫咪", "学习"), 1):
-        item = DownloadItem(video_info=VideoInfo(bvid=f"BVdemo{n}", title=title, author=f"author{n}"))
+        item = DownloadItem(video_info=VideoInfo(bvid=f"BVdemo{n}", title=title, author=f"author{n}"),
+                            path_template=f"Recording-{n}")
         workspace._download_list.add_item(item, download_id=n, status=TaskStatus.PAUSED)
     workspace._task_page.search.setText("author2")
     assert workspace._download_list.isRowHidden(0)
     assert not workspace._download_list.isRowHidden(1)
     assert workspace._task_page.bulk_ids("resume") == [2]
+    workspace._task_page.search.setText("RECORDING-2.MP4")
+    assert workspace._task_page.bulk_ids("resume") == [2]
+    workspace._task_page.search.setText("completed-folder")
+    assert workspace._download_list.isRowHidden(1)
+    workspace._download_list.mark_done(2, DownloadOutcome(video_path="/completed-folder/media.mp4"))
+    assert not workspace._download_list.isRowHidden(1)
 
 
 def test_restoring_completed_tasks_displays_actual_specs(workspace):

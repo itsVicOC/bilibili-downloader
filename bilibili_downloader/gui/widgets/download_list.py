@@ -59,6 +59,7 @@ STATUS_TONE_ROLE = Qt.UserRole + 1
 STATUS_PHASE_ROLE = Qt.UserRole + 2
 STATUS_METRICS_ROLE = Qt.UserRole + 3
 COVER_URL_ROLE = Qt.UserRole + 4
+QUEUE_SEARCH_ROLE = Qt.UserRole + 5
 
 _TABLE_BUTTON_NAMES = {
     "SubtleButton": "TableSubtleButton",
@@ -439,10 +440,16 @@ class DownloadListWidget(RowHoverTable):
         if output_path:
             self._output_paths[download_id] = output_path
 
-        title_item = SelectionItem(item.display_title, self.selection, download_id)
-        title_item.setToolTip(item.display_title + f"\n{'仅音频' if item.output_mode == OutputMode.AUDIO else '视频'}\n" + str(Path(item.output_dir or "") / item.relative_output_path))
+        title = item.display_title
+        relative_path = item.relative_output_path
+        info = item.video_info
+        title_item = SelectionItem(title, self.selection, download_id)
+        title_item.setToolTip(title + f"\n{'仅音频' if item.output_mode == OutputMode.AUDIO else '视频'}\n" + str(Path(item.output_dir or "") / relative_path))
         title_item.setData(Qt.UserRole, download_id)
-        title_item.setData(COVER_URL_ROLE, item.video_info.cover_url)
+        title_item.setData(COVER_URL_ROLE, info.cover_url)
+        title_item.setData(QUEUE_SEARCH_ROLE, " ".join((
+            title, info.bvid, info.author, info.owner_name, info.collection_title, relative_path.name,
+        )).casefold())
         self.selection.state.order.append(download_id)
         self.selection._keys.add(download_id)
         self.selection.state.visible.add(download_id)

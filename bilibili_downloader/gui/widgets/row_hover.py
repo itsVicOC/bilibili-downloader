@@ -87,7 +87,7 @@ class RowHover(QObject):
         return QRect(0, rect.top(), self.view.viewport().width(), rect.height())
 
     def set_index(self, index):
-        candidate = QPersistentModelIndex(index.siblingAtColumn(0)) if index.isValid() else QPersistentModelIndex()
+        candidate = QPersistentModelIndex(index.sibling(index.row(), 0)) if index.isValid() else QPersistentModelIndex()
         if candidate == self.index:
             return
         old = self._rect(self.index)
