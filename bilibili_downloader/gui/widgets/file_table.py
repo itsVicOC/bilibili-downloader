@@ -208,10 +208,6 @@ class FileTable(QTableView):
         if hasattr(self, "_selection_binding"):
             self._selection_binding.select_only_row(row)
 
-    def setRowHidden(self, row, hidden):
-        super().setRowHidden(row, hidden)
-        self._row_hover.schedule()
-
     def paintEvent(self, event):
         super().paintEvent(event)
         self._row_hover.paint_focus()

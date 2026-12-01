@@ -129,10 +129,11 @@ def test_file_click_focus_is_separate_from_batch_checkboxes(workspace, qtbot, tm
     page.search.setText("not present")
     assert len(page.selected_ids()) == 1 and "筛选外 1 项" in page.selection_bar.summary.text()
     page.selection_bar.review_button.click()
-    assert not page.table.isRowHidden(0)
+    assert page.table.model().ids == page.selected_ids()
+    assert item.video_info.title in page.table.item(0, 0).text()
     page.selection_bar.review_button.click()
     assert page.search.text() == "not present"
-    assert item.video_info.title in page.table.item(0, 0).text()
+    assert page.table.rowCount() == 0
 
 
 def test_attachment_review_keeps_saved_files_and_only_selects_missing(qtbot, tmp_path):
@@ -277,7 +278,8 @@ def test_check_updates_rows_without_loading_the_whole_library(workspace, qtbot, 
     assert Path(outcome.video_path).read_bytes() == b"immutable media bytes"
 
 
-def test_media_anomaly_and_missing_file_agree_in_row_and_details(workspace, qtbot, tmp_path):
+@pytest.mark.parametrize("filtered", [False, True])
+def test_media_anomaly_and_missing_file_agree_in_row_and_details(workspace, qtbot, tmp_path, filtered):
     library, item, outcome = stored(tmp_path)
     outcome.media_verification = {"valid": False, "message": "缺少音轨"}
     library.record_download(item, outcome)
@@ -285,12 +287,16 @@ def test_media_anomaly_and_missing_file_agree_in_row_and_details(workspace, qtbo
     page.set_view_mode("list")
     page.repository = library
     page.refresh()
-    page.table.setCurrentCell(0, 0)
+    page.table.selectRow(0)
     assert page.table.item(0, 3).text() == "媒体异常"
     assert page.detail.result_badges[0].text() == "媒体异常"
+    if filtered:
+        page.search.setText("no matching files")
+        assert page.table.rowCount() == 0 and len(page.selected_ids()) == 1
     Path(outcome.video_path).unlink()
     page.check()
     qtbot.waitUntil(lambda: not page._jobs)
+    page.search.clear()
     assert page.table.item(0, 3).text() == page.detail.result_badges[0].text() == "文件缺失"
 
 

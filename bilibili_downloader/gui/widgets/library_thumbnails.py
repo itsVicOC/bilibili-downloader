@@ -129,9 +129,12 @@ class LibraryThumbnails(QObject):
         self._active.discard((source, generation))
         if generation == self._generation and source in self._visible:
             self._validated.add(source)
+            previous = self._cache.get(source)
             self._cache[source] = thumbnail
             self._cache.move_to_end(source)
             while len(self._cache) > 64:
                 self._cache.popitem(last=False)
-            self.changed.emit(self._visible[source])
+            old_key = previous.image.cacheKey() if previous else 0
+            if thumbnail.image.cacheKey() != old_key:
+                self.changed.emit(self._visible[source])
         self._start_visible()

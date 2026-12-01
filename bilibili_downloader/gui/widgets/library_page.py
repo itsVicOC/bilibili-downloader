@@ -145,7 +145,7 @@ class LibraryPage(QWidget):
         self._records = {}
         self._ordered = []
         self._table_rows = {}
-        self._table_visible = set()
+        self._table_data = {}
         self._table_needs_refresh = True
         self._updating_view = False
         self._positions = {}
@@ -442,6 +442,7 @@ class LibraryPage(QWidget):
         self._load_error = False
         self._assets = assets
         self._records = {asset["id"]: LibraryRecord(asset) for asset in assets}
+        self._table_data.clear()
         self._sort_records()
         self._filter(position=position)
         self._resize_columns()
@@ -462,14 +463,16 @@ class LibraryPage(QWidget):
             asset_id, entry = current
             size_changed |= entry["kind"] == "media" and entry["size"] != update["size"]
             entry.update(update)
-            if entry["kind"] != "media" or self._table_needs_refresh:
+            if entry["kind"] != "media" or asset_id not in self._table_data:
                 continue
             record = self._records[asset_id]
-            row = self._table_rows[asset_id]
+            cells, _ = self._table_data[asset_id]
+            row = self._table_rows.get(asset_id) if not self._table_needs_refresh else None
             for column, value in ((SIZE_COLUMN, _size(record.size)), (STATE_COLUMN, record.state)):
-                if model.rows[row][column] != value:
-                    model.rows[row][column] = value
-                    changed_rows.append(row)
+                if cells[column] != value:
+                    cells[column] = value
+                    if row is not None:
+                        changed_rows.append(row)
         if changed_rows:
             model.dataChanged.emit(model.index(min(changed_rows), SIZE_COLUMN), model.index(max(changed_rows), STATE_COLUMN),
                                    [Qt.DisplayRole, Qt.ToolTipRole])
@@ -517,20 +520,21 @@ class LibraryPage(QWidget):
         self._filter(position=position, reveal=position is None or position[2] != self.selection.state.focused)
         self.preferences_changed.emit(mode, self.sort_mode)
 
-    def _update_list(self, visible):
-        if self._table_needs_refresh:
-            records = self._ordered
-            ids = [record.id for record in records]
-            self.table.replace_rows([record.table_row() for record in records], ids,
-                                    [record.table_tooltip() for record in records])
-            self._table_rows = {asset_id: row for row, asset_id in enumerate(ids)}
-            for asset_id, row in self._table_rows.items():
-                self.table.setRowHidden(row, asset_id not in visible)
-            self._table_needs_refresh = False
-        else:
-            for asset_id in self._table_visible ^ visible:
-                self.table.setRowHidden(self._table_rows[asset_id], asset_id not in visible)
-        self._table_visible = visible
+    def _update_list(self, records):
+        ids = [record.id for record in records]
+        if not self._table_needs_refresh and ids == self.table.model().ids:
+            return
+        rows, tooltips = [], []
+        for record in records:
+            data = self._table_data.get(record.id)
+            if data is None:
+                data = self._table_data[record.id] = (record.table_row(), record.table_tooltip())
+            cells, tooltip = data
+            rows.append(cells)
+            tooltips.append(tooltip)
+        self.table.replace_rows(rows, ids, tooltips)
+        self._table_rows = {asset_id: row for row, asset_id in enumerate(ids)}
+        self._table_needs_refresh = False
 
     def _present_results(self, matched, position, reveal):
         state = self.selection.state
@@ -545,7 +549,7 @@ class LibraryPage(QWidget):
         try:
             self.browser.setCurrentWidget(view)
             if view is self.table:
-                self._update_list(state.visible)
+                self._update_list(matched)
                 index = self.table.model().index(self._table_rows.get(state.focused, -1), 0)
             else:
                 view.model().replace(matched)
@@ -588,11 +592,14 @@ class LibraryPage(QWidget):
         self.table.clearSelection()
 
     def _focused_ids(self):
-        focused = self.selection.state.focused
-        if focused in self.selection.state.visible:
-            return [focused]
-        selected = self.selected_ids()
-        return selected if len(selected) == 1 and selected[0] in self.selection.state.visible else []
+        state = self.selection.state
+        if state.focused in state.visible:
+            return [state.focused]
+        if len(state.selected) == 1:
+            asset_id = next(iter(state.selected))
+            if asset_id in state.visible:
+                return [asset_id]
+        return []
 
     def clear_filters(self):
         self.selection.state.reviewing = False
@@ -687,8 +694,13 @@ class LibraryPage(QWidget):
         self._painted_records = painted
         self._thumbnails.show(visible)
 
-    def _thumbnail_changed(self, _ids):
-        self._views[self.view_mode].viewport().update()
+    def _thumbnail_changed(self, ids):
+        view = self._views[self.view_mode]
+        model = view.model()
+        rows = self._table_rows if view is self.table else model.rows_by_id
+        for asset_id in ids:
+            if asset_id in rows:
+                view.viewport().update(view.visualRect(model.index(rows[asset_id], 0)))
 
     def eventFilter(self, target, event):
         kind = event.type()
@@ -788,25 +800,24 @@ class LibraryPage(QWidget):
         self._actions()
 
     def _actions(self):
-        ids, ready = (
-            self.selected_ids(),
-            self.repository is not None and not self._load_error,
-        )
-        visible = self.visible_ids()
+        state = self.selection.state
+        ids, visible = state.selected, state.visible
+        focused = bool(self._focused_ids())
+        ready = self.repository is not None and not self._load_error
         self.count_label.setText(
             f"显示 {len(visible)} / {len(self._assets)} 项"
             + (f" · 已选 {len(ids)} 项" if ids else "")
         )
-        self.count_label.setVisible(ready and bool(self._assets) and not ids and not self.selection.state.reviewing)
+        self.count_label.setVisible(ready and bool(self._assets) and not ids and not state.reviewing)
         for button in (self.open_action, self.folder_action):
-            button.setEnabled(ready and bool(self._focused_ids()))
+            button.setEnabled(ready and focused)
             button.setToolTip("请选择一个文件" if len(ids) != 1 else button.text())
         self.copy_action.setEnabled(ready and bool(ids))
-        self.locate_action.setEnabled(ready and bool(self._focused_ids()) and not self._jobs)
+        self.locate_action.setEnabled(ready and focused and not self._jobs)
         self.relocate_directory_action.setEnabled(ready and not self._jobs)
         self.verify_action.setEnabled(ready and bool(ids or visible) and not self._jobs)
         for action in (self.supplement_action, self.copy_media_action):
-            action.setEnabled(ready and bool(self._focused_ids()) and not self._jobs)
+            action.setEnabled(ready and focused and not self._jobs)
         self.detail_relocate.setEnabled(not self._jobs)
         self.hide_action.setEnabled(ready and bool(ids) and not self._jobs)
         self.recycle_action.setEnabled(ready and not self._jobs and any(

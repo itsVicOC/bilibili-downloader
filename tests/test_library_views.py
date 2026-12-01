@@ -73,6 +73,7 @@ def test_search_and_file_selection_survive_view_switches(qtbot, tmp_path, monkey
 
     page.set_view_mode("list")
     assert page.search.text() == query
+    assert page.table.model().ids == page.visible_ids()
     assert page.table.currentIndex().data(Qt.UserRole) == second
     assert page.table.currentIndex().data(Qt.CheckStateRole) == Qt.Checked
     index = page.table.currentIndex()
@@ -92,6 +93,7 @@ def test_search_and_file_selection_survive_view_switches(qtbot, tmp_path, monkey
     assert opened == [expected_media] * 2
     page.search.setText("ep6 春季 两只猫")
     assert page.visible_ids() == [later]
+    assert page.table.model().ids == [later]
     assert page.table.item(page._table_rows[later], 0).text().splitlines() == ["第2话 · 两只猫", "春季"]
     assert "筛选外 1 项" in page.selection_bar.summary.text()
     page.selection_bar.review_button.click()
@@ -216,6 +218,8 @@ def test_grid_and_list_share_a_local_cover(qtbot, tmp_path, monkeypatch):
     assert image.save(cover)
     asset_id = _register(page.repository, tmp_path, "clip.mp4", VideoInfo(bvid="BVcover", cid=1), cover=cover)
     seen = []
+    changes = []
+    page._thumbnails.changed.connect(changes.append)
     original = library_thumbnails._read_thumbnail
 
     def read(source, previous):
@@ -234,3 +238,4 @@ def test_grid_and_list_share_a_local_cover(qtbot, tmp_path, monkeypatch):
     assert page._thumbnails._cache[source] is thumbnail
     qtbot.waitUntil(lambda: source in page._thumbnails._validated)
     assert seen == [(None, thumbnail), (thumbnail, thumbnail)]
+    assert changes == [[asset_id]]
