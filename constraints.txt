@@ -8,7 +8,7 @@ qrcode==8.2
 Pillow==13.0.0
 defusedxml==0.7.1
 keyring==25.7.0
-packaging==26.3
+packaging==26.4
 pytest==9.2.0
 pytest-qt==4.5.0
 responses==0.26.3
