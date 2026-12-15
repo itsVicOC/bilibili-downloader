@@ -18,7 +18,11 @@ from bilibili_downloader.gui.resources.styles import (
     wallpaper_palette,
 )
 from bilibili_downloader.gui.widgets.background_readability import paint_reading_surface
-from bilibili_downloader.gui.widgets.components import paint_segment_track, palette
+from bilibili_downloader.gui.widgets.components import (
+    paint_raised_selection,
+    paint_segment_track,
+    palette,
+)
 from bilibili_downloader.gui.widgets.glass_surface import (
     HEADER_BLEND_HEIGHT,
     GlassBackdrop,
@@ -241,9 +245,7 @@ class WorkspacePreview(QWidget):
             for index, (label, tab_width) in enumerate(zip(labels, widths)):
                 box = QRectF(x + 2, y + 4, tab_width - 4, 32)
                 if index == current:
-                    painter.setPen(Qt.NoPen)
-                    painter.setBrush(QColor(p.selection))
-                    painter.drawRoundedRect(box, metrics.radius, metrics.radius)
+                    paint_raised_selection(painter, box, colors, dark=dark)
                 text(box.adjusted(14, 0, -8, 0), label, muted=index != current, bold=index == current, active=index == current)
                 x += tab_width
 
@@ -300,10 +302,9 @@ class WorkspacePreview(QWidget):
         for i, name in enumerate(names):
             rect = QRectF(12, 130 + i * 56, sidebar - 24, 42)
             if keys[i] == self.workspace:
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(QColor(p.subtle_selection))
-                painter.drawRoundedRect(rect, UI_METRICS.radius, UI_METRICS.radius)
-            text(rect.adjusted(12, 0, -2, 0), name[:2] if compact_sidebar else name, bold=keys[i] == self.workspace)
+                paint_raised_selection(painter, rect, colors, dark=dark)
+            text(rect.adjusted(12, 0, -2, 0), name[:2] if compact_sidebar else name,
+                 bold=keys[i] == self.workspace, active=keys[i] == self.workspace)
         if not compact_sidebar:
             text(QRectF(24, 48, sidebar - 40, 36), "BiliFlow", protected=False, bold=True)
         density = density_for_height(height)

@@ -1492,6 +1492,81 @@ def _capture_ui_refresh(app, theme, window):
     _refresh_document_previews("ui-refresh")
 
 
+def _capture_surface(app, theme, window):
+    """Collect the changed navigation, tab, border and activity-bar states."""
+    from bilibili_downloader.core.builtin_backgrounds import BUILTIN_BACKGROUNDS
+    from bilibili_downloader.core.downloader import TransferMetrics
+
+    prepared = prepare_background(Path(asset_path("nebula.jpg")))
+    window._background_store.install(prepared)
+    checks = {"idle": {}, "active": {}, "files": []}
+    for theme_id in ("star_trail", "bilibili_blue"):
+        window._settings.appearance.theme = theme_id
+        theme.set_color_theme(theme_id)
+        for dark in (False, True):
+            mode = "dark" if dark else "light"
+            theme.apply_theme(dark)
+            window.resize(900, 640)
+            window._show_workspace(0)
+            window.show()
+            _flush_events(app)
+            _save_widget(app, window, f"surface-{theme_id}-{mode}-idle-900.png")
+            checks["idle"][f"{theme_id}-{mode}"] = [
+                window._download_activity.text(), window._record_activity.text(),
+            ]
+
+    _populate_main_window(window)
+    _populate_live_page(window, Path(app.property("docsTempRoot")) / "surface-live")
+    window._download_list.update_transfer_metrics(
+        1, TransferMetrics(312 * 1024**2, 458 * 1024**2, 14.2 * 1024**2, 11),
+    )
+    window._refresh_activity()
+    for theme_id in ("star_trail", "bilibili_blue"):
+        window._settings.appearance.theme = theme_id
+        theme.set_color_theme(theme_id)
+        for dark in (False, True):
+            mode = "dark" if dark else "light"
+            theme.apply_theme(dark)
+            for workspace, page, name in (
+                (0, lambda: window._download_tabs.setCurrentIndex(0), "download"),
+                (2, lambda: window._show_tasks(0), "tasks"),
+                (1, window._show_live_rooms, "live"),
+            ):
+                window.resize(1120, 760)
+                window._show_workspace(workspace)
+                page()
+                _save_widget(app, window, f"surface-{theme_id}-{mode}-{name}-1120.png")
+                checks["files"].append(f"surface-{theme_id}-{mode}-{name}-1120.png")
+            window.resize(900, 640)
+            window._show_workspace(0)
+            window._download_tabs.setCurrentIndex(0)
+            _save_widget(app, window, f"surface-{theme_id}-{mode}-compact-900.png")
+            checks["files"].append(f"surface-{theme_id}-{mode}-compact-900.png")
+
+            for name in ("download", "live", "tasks", "settings"):
+                setattr(
+                    window._settings.appearance.backgrounds, name,
+                    BUILTIN_BACKGROUNDS[0].reference,
+                )
+            window.resize(1120, 760)
+            window._show_tasks(0)
+            _save_widget(app, window, f"surface-{theme_id}-{mode}-wallpaper-tasks-1120.png")
+            checks["files"].append(f"surface-{theme_id}-{mode}-wallpaper-tasks-1120.png")
+            for name in ("download", "live", "tasks", "settings"):
+                setattr(window._settings.appearance.backgrounds, name, "")
+            window._refresh_workspace_background()
+            checks["active"][f"{theme_id}-{mode}"] = [
+                window._download_activity.text(),
+                window._download_activity.accessibleName(),
+                window._record_activity.text(),
+                window._record_activity.accessibleName(),
+            ]
+    checks["theme"] = window._settings.appearance.theme
+    (OUTPUT_DIR / "surface-checks.json").write_text(
+        json.dumps(checks, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+    )
+
+
 def _capture_interactions(app, theme, window):
     """Actual row feedback, history menus and injected clipboard offers, offline."""
     from PySide6.QtCore import QMimeData, QObject, Signal
@@ -2384,6 +2459,7 @@ def main(argv=None) -> int:
     parser.add_argument("--audit-fonts-only", action="store_true", help="Capture enlarged-font workspace stress states")
     parser.add_argument("--warm-details-only", action="store_true", help="Capture task details and advanced field error recovery")
     parser.add_argument("--ui-refresh-only", action="store_true", help="Capture navigation, download cards, modes and account states")
+    parser.add_argument("--surface-only", action="store_true", help="Capture selected navigation, tabs, borders and activity-bar states")
     parser.add_argument("--redesign-only", action="store_true", help="Capture the redesigned desktop workspaces with offline fixtures")
     parser.add_argument("--interactions-only", action="store_true", help="Capture row hover, history removal and isolated clipboard prompts")
     parser.add_argument("--download-management-only", action="store_true", help="Capture multipart queue and independent downloads library")
@@ -2456,7 +2532,7 @@ def main(argv=None) -> int:
         if args.lifecycle_only:
             _capture_lifecycle(app, theme, temp_root)
             return 0
-        if args.redesign_only:
+        if args.redesign_only or args.surface_only:
             cleanup.enter_context(patch(
                 "bilibili_downloader.gui.main_window._probe_workstation",
                 return_value=(142 * 1024**3, True, True),
@@ -2529,6 +2605,11 @@ def main(argv=None) -> int:
             return 0
         if args.ui_refresh_only:
             _capture_ui_refresh(app, theme, window)
+            window._live_controller.shutdown()
+            window.request_quit(confirmed=True)
+            return 0
+        if args.surface_only:
+            _capture_surface(app, theme, window)
             window._live_controller.shutdown()
             window.request_quit(confirmed=True)
             return 0

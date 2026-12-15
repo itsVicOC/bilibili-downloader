@@ -177,13 +177,17 @@ class IconButton(QPushButton):
             painter.setPen(Qt.NoPen)
             colors = palette(self)
             rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-            for shade, opacity in ((colors.subtle_selection, self._nav_transition.value),
-                                   (colors.control_pressed, self._press_transition.value)):
-                if opacity > 0:
-                    color = QColor(shade)
-                    color.setAlphaF(opacity)
-                    painter.setBrush(color)
-                    painter.drawRoundedRect(rect, UI_METRICS.radius, UI_METRICS.radius)
+            if self._nav_transition.value > 0:
+                paint_raised_selection(
+                    painter, rect, colors, progress=self._nav_transition.value,
+                    dark=bool(QApplication.instance().property("darkTheme")),
+                )
+            if self._press_transition.value > 0:
+                color = QColor(colors.control_pressed)
+                color.setAlphaF(self._press_transition.value)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(color)
+                painter.drawRoundedRect(rect, UI_METRICS.radius, UI_METRICS.radius)
             painter.end()
         super().paintEvent(event)
 
@@ -712,6 +716,33 @@ def paint_segment_track(painter, rect, colors, *, dark, wallpaper):
     painter.restore()
 
 
+def paint_raised_selection(painter, rect, colors, *, progress=1.0, dark=False, radius=None):
+    """Paint one opaque, lightly raised selection without changing its neighbors."""
+    if progress <= 0:
+        return
+    rect = QRectF(rect)
+    if rect.isEmpty():
+        return
+    progress = min(1.0, progress)
+    radius = UI_METRICS.radius if radius is None else radius
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    shadow = QColor(0, 0, 0)
+    for offset, alpha in ((2, 20 if dark else 14), (1, 12 if dark else 8)):
+        shadow.setAlpha(round(alpha * progress))
+        painter.setBrush(shadow)
+        painter.drawRoundedRect(rect.translated(0, offset), radius, radius)
+    fill = QColor(colors.surface)
+    fill.setAlphaF(progress)
+    painter.setBrush(fill)
+    edge = QColor(colors.card_border)
+    edge.setAlphaF(progress)
+    painter.setPen(QPen(edge, 1))
+    painter.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), max(0, radius - .5), max(0, radius - .5))
+    painter.restore()
+
+
 class WorkspaceTabBar(QTabBar):
     def __init__(self):
         super().__init__()
@@ -720,9 +751,14 @@ class WorkspaceTabBar(QTabBar):
         self.setDrawBase(False)
 
     def paintEvent(self, event):
+        colors = palette()
+        dark = bool(QApplication.instance().property("darkTheme"))
         painter = QPainter(self)
-        paint_segment_track(painter, self.rect(), palette(), dark=bool(QApplication.instance().property("darkTheme")),
-                            wallpaper=wallpaper_active(self))
+        paint_segment_track(painter, self.rect(), colors, dark=dark, wallpaper=wallpaper_active(self))
+        current = self.currentIndex()
+        if current >= 0 and self.isTabVisible(current):
+            selected = QRectF(self.tabRect(current)).adjusted(2, 4, -2, -4)
+            paint_raised_selection(painter, selected, colors, dark=dark)
         painter.end()
         super().paintEvent(event)
 

@@ -104,7 +104,7 @@ class ThemePalette:
 
     @property
     def card_border(self):
-        return blend_color(self.surface, self.divider, .38)
+        return blend_color(self.surface, self.border, .24)
 
     @property
     def popup_border(self):
@@ -487,6 +487,11 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     QPushButton#TablePrimaryButton, QPushButton#TableSubtleButton, QPushButton#TableDangerButton, QPushButton#TableRemoveButton,
     QPushButton#ActivityButton {{ min-height: 30px; padding: 0 10px; font-size: 9pt; }}
     QPushButton#ActivityButton {{ border-radius: 15px; }}
+    QPushButton#ActivityButton[activityTone="active"] {{ background: {p.selection}; color: {p.active_text}; }}
+    QPushButton#ActivityButton[activityTone="recording"] {{ background: {p.danger_surface}; color: {p.danger}; }}
+    QPushButton#ActivityButton[activityTone="active"]:hover {{ border-color: {p.border_hover}; }}
+    QPushButton#ActivityButton[activityTone="recording"]:hover {{ border-color: {p.danger_border}; }}
+    QPushButton#ActivityButton[keyboardFocus="true"]:focus {{ border-color: {p.focus}; }}
     QPushButton#TablePrimaryButton, QPushButton#TableSubtleButton {{ background: transparent; border-color: transparent; }}
     QPushButton#TablePrimaryButton:hover, QPushButton#TableSubtleButton:hover {{ background: {p.control_hover}; }}
     QPushButton#TableSubtleButton:pressed, QPushButton#TablePrimaryButton:pressed {{ background: {p.control_pressed}; }}
@@ -604,7 +609,7 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     }}
     QTabBar#WorkspaceTabBar::tab:hover:!selected {{ background: {p.control_hover}; color: {p.text}; }}
     QTabBar#WorkspaceTabBar::tab:selected {{
-        background: {p.selection}; color: {p.active_text}; font-weight: 600; border-color: {p.card_border};
+        background: transparent; color: {p.active_text}; font-weight: 600; border-color: transparent;
     }}
     QWidget[customBackground="true"] QTabBar#WorkspaceTabBar::tab:!selected {{ background: transparent; color: {w.muted}; }}
     QWidget[customBackground="true"] QTabBar#WorkspaceTabBar::tab:hover:!selected {{ background: {p.control_hover}; color: {p.text}; }}

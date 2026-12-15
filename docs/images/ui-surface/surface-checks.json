@@ -1,0 +1,69 @@
+{
+  "idle": {
+    "star_trail-light": [
+      "下载 0",
+      "录制 0"
+    ],
+    "star_trail-dark": [
+      "下载 0",
+      "录制 0"
+    ],
+    "bilibili_blue-light": [
+      "下载 0",
+      "录制 0"
+    ],
+    "bilibili_blue-dark": [
+      "下载 0",
+      "录制 0"
+    ]
+  },
+  "active": {
+    "star_trail-light": [
+      "● 下载中 1 · 14.2 MB/s",
+      "下载中，1 项，总速率 14.2 MB/s",
+      "● 录制中 1 · 1.2 MB/s",
+      "录制中，1 场，写入速率 1.2 MB/s"
+    ],
+    "star_trail-dark": [
+      "● 下载中 1 · 14.2 MB/s",
+      "下载中，1 项，总速率 14.2 MB/s",
+      "● 录制中 1 · 1.2 MB/s",
+      "录制中，1 场，写入速率 1.2 MB/s"
+    ],
+    "bilibili_blue-light": [
+      "● 下载中 1 · 14.2 MB/s",
+      "下载中，1 项，总速率 14.2 MB/s",
+      "● 录制中 1 · 1.2 MB/s",
+      "录制中，1 场，写入速率 1.2 MB/s"
+    ],
+    "bilibili_blue-dark": [
+      "● 下载中 1 · 14.2 MB/s",
+      "下载中，1 项，总速率 14.2 MB/s",
+      "● 录制中 1 · 1.2 MB/s",
+      "录制中，1 场，写入速率 1.2 MB/s"
+    ]
+  },
+  "files": [
+    "surface-star_trail-light-download-1120.png",
+    "surface-star_trail-light-tasks-1120.png",
+    "surface-star_trail-light-live-1120.png",
+    "surface-star_trail-light-compact-900.png",
+    "surface-star_trail-light-wallpaper-tasks-1120.png",
+    "surface-star_trail-dark-download-1120.png",
+    "surface-star_trail-dark-tasks-1120.png",
+    "surface-star_trail-dark-live-1120.png",
+    "surface-star_trail-dark-compact-900.png",
+    "surface-star_trail-dark-wallpaper-tasks-1120.png",
+    "surface-bilibili_blue-light-download-1120.png",
+    "surface-bilibili_blue-light-tasks-1120.png",
+    "surface-bilibili_blue-light-live-1120.png",
+    "surface-bilibili_blue-light-compact-900.png",
+    "surface-bilibili_blue-light-wallpaper-tasks-1120.png",
+    "surface-bilibili_blue-dark-download-1120.png",
+    "surface-bilibili_blue-dark-tasks-1120.png",
+    "surface-bilibili_blue-dark-live-1120.png",
+    "surface-bilibili_blue-dark-compact-900.png",
+    "surface-bilibili_blue-dark-wallpaper-tasks-1120.png"
+  ],
+  "theme": "bilibili_blue"
+}

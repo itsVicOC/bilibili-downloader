@@ -1,3 +1,3 @@
 """BiliFlow package metadata."""
 
-__version__ = "0.9.1b3"
+__version__ = "0.9.1b4"

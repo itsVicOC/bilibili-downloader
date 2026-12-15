@@ -187,6 +187,28 @@ def _probe_workstation(directory, ffmpeg_path, recorder_path):
     return free, ffmpeg_ready, recorder_ready
 
 
+def _activity_pill_content(label, active_label, count, rate, *, active, unit, rate_caption):
+    speed = transfer_summary(rate, None)
+    if not active:
+        return f"{label} {count}", f"{label}，{count} {unit}"
+    text = f"● {active_label} {count}"
+    accessible = f"{active_label}，{count} {unit}"
+    if speed:
+        text += f" · {speed}"
+        accessible += f"，{rate_caption} {speed}"
+    return text, accessible
+
+
+def _apply_activity_button(button, text, accessible, tone):
+    if button.property("activityTone") != tone:
+        button.setProperty("activityTone", tone)
+        repolish(button)
+    if button.text() != text:
+        button.setText(text)
+    if button.accessibleName() != accessible:
+        button.setAccessibleName(accessible)
+
+
 class MainWindow(QMainWindow):
     """Main application window."""
 
@@ -1918,12 +1940,20 @@ class MainWindow(QMainWindow):
             if self._download_list._states.get(key) == TaskStatus.DOWNLOADING
         )
         recording_rate = sum(row["speed"] for row in self._live_controller.rows if row["active"])
-        for button, label, total, rate in (
-            (self._download_activity, "下载", count, download_rate),
-            (self._record_activity, "录制", recording, recording_rate),
+        for button, label, active_label, total, rate, active, unit, rate_caption, tone in (
+            (
+                self._download_activity, "下载", "下载中", count, download_rate,
+                download_rate > 0, "项", "总速率", "active" if download_rate > 0 else "idle",
+            ),
+            (
+                self._record_activity, "录制", "录制中", recording, recording_rate,
+                recording > 0, "场", "写入速率", "recording" if recording > 0 else "idle",
+            ),
         ):
-            speed = transfer_summary(rate, None)
-            button.setText(f"{label} {total} · {speed}" if speed else f"{label} {total}")
+            text, accessible = _activity_pill_content(
+                label, active_label, total, rate, active=active, unit=unit, rate_caption=rate_caption,
+            )
+            _apply_activity_button(button, text, accessible, tone)
         self._refresh_workstation_status()
         self._tasks_nav.setToolTip(f"任务中心 · {count} 项下载 / {recording} 场录制")
         self._live_nav.setToolTip(f"直播录制 · {recording} 场正在录制")
