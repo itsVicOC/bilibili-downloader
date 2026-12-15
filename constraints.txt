@@ -2,7 +2,7 @@
 # Platform-specific transitive dependencies remain resolver-managed.
 PySide6==6.11.1
 certifi==2026.10.23
-httpx==0.28.1
+httpx==0.29.0
 pydantic==2.14.4
 qrcode==8.2
 Pillow==13.0.0
