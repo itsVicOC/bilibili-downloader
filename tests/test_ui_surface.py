@@ -228,7 +228,7 @@ def test_status_message_hides_ordinary_widgets_across_theme_changes(qapp, qtbot)
 
 
 @pytest.mark.parametrize("scale", [1.25, 1.5])
-def test_activity_pills_fit_the_compact_status_bar_at_larger_fonts(workspace, qapp, scale):
+def test_activity_pills_fit_the_compact_status_bar_at_larger_fonts(workspace, qapp, qtbot, scale):
     manager = ThemeManager(qapp, "star_trail", "light")
     try:
         qapp.setStyleSheet(load_stylesheet(False, manager._font_scale * scale, manager._font_family))
@@ -242,9 +242,18 @@ def test_activity_pills_fit_the_compact_status_bar_at_larger_fonts(workspace, qa
         window._live_controller.service.rows = [room("recording")]
         window._live_controller.refresh()
         window._refresh_activity()
-        qapp.processEvents()
-        for button in (window._download_activity, window._record_activity):
-            assert button.width() >= button.sizeHint().width()
-            assert button.visibleRegion().boundingRect().contains(button.rect())
+        buttons = (window._download_activity, window._record_activity)
+        # The font stylesheet invalidates several nested layouts at once. On
+        # Windows the permanent status widgets can be positioned on a later
+        # event-loop turn, so inspect the settled geometry rather than the
+        # first synchronous pass.
+        qtbot.waitUntil(
+            lambda: all(
+                button.width() >= button.sizeHint().width()
+                and button.visibleRegion().boundingRect().contains(button.rect())
+                for button in buttons
+            ),
+            timeout=3000,
+        )
     finally:
         manager.deleteLater()
