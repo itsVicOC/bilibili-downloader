@@ -9,7 +9,7 @@ description = "Bilibili video downloader with desktop GUI and CLI modes"
 requires-python = ">=3.11"
 dependencies = [
     "PySide6>=6.6",
-    "certifi>=2026.10.23",
+    "certifi>=2026.11.20",
     "httpx[http2]>=0.27",
     "pydantic>=2.14.4",
     "qrcode[pil]>=7.4",
