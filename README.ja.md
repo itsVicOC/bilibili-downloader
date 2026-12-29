@@ -267,6 +267,8 @@ python -m bilibili_downloader download \
   --codec 12
 ```
 
+命名テンプレートまたは `--path-template` に `{pubdate}/{pubtime} - {title}` を指定すると、`2026-01-02/00-05-06 - 旅の記録.mp4` のように公開日ごとに整理できます。日時は北京時間（UTC+8）で、公開日時を取得できない場合は両方のフィールドが空になります。
+
 すべてのオプションについては、`python -m bilibili_downloader --help` を実行するか、[CLI ガイド](docs/USER_GUIDE.md#cli)をお読みください。
 
 ID の `ep123`、`ss123`、およびコレクション URL 内の数字はプレースホルダーです。お使いのソースに置き換えてください。CLI での最初の対話的なダウンロードでは、著作権の確認が求められます。非対話的な環境では、`--acknowledge-copyright` を明示的に指定する必要があります。
