@@ -270,6 +270,8 @@ python -m bilibili_downloader download \
   --codec 12
 ```
 
+Use `{pubdate}/{pubtime} - {title}` in the naming settings or `--path-template` to group files by publication date, for example `2026-01-02/00-05-06 - Journey.mp4`. Both fields use Beijing time (UTC+8) and are empty if the publication timestamp is unavailable.
+
 Run `python -m bilibili_downloader --help` or read the [CLI guide](docs/USER_GUIDE.md#cli) for all options.
 
 The IDs `ep123`, `ss123`, and numbers in the collection URL are placeholders; replace them with your source. The first interactive CLI download asks for copyright confirmation. Non-interactive environments must explicitly pass `--acknowledge-copyright`.

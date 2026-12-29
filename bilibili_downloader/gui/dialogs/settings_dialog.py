@@ -95,6 +95,8 @@ NAMING_FIELDS = {
     "section": ("章节名称", "番剧所属章节，例如「正片」「特别篇」；缺失时使用「正片」。"),
     "episode": ("单集标题", "番剧当前一集的标题，例如「启程」；缺失时使用作品标题。"),
     "episode_number": ("集号", "当前一集的集号；缺失时使用至少两位的顺序编号，例如 01、02。"),
+    "pubdate": ("发布日期", "作品发布时的北京时间日期，例如 2026-01-02。缺少发布时间时留空。"),
+    "pubtime": ("发布时间", "作品发布时的北京时间，例如 00-05-06。时分秒用短横线分隔，缺失时留空。"),
 }
 
 
@@ -346,7 +348,10 @@ class SettingsDialog(AppDialog):
             entry = self._entry(key, editor, "命名模板")
             setattr(self, attr, entry)
             entry.textChanged.connect(self._update_template_previews)
-            variables = ("title", "author", "bvid", "page", "page_padded", "part", "part_suffix", "collection", "quality", "codec")
+            variables = (
+                "title", "author", "bvid", "page", "page_padded", "part", "part_suffix",
+                "collection", "quality", "codec", "pubdate", "pubtime",
+            )
             if key == "bangumi_path_template":
                 variables += ("series", "season", "section", "episode", "episode_number")
             insert = QPushButton("插入字段…")
@@ -707,7 +712,7 @@ class SettingsDialog(AppDialog):
             self._template_undo_buttons[key].setEnabled(False)
 
     def _update_template_previews(self, *_args):
-        info = VideoInfo(title="星轨旅记", author="示例UP主", bvid="BV1DEMO", cid=1,
+        info = VideoInfo(title="星轨旅记", author="示例UP主", bvid="BV1DEMO", cid=1, pubdate=1767283506,
                          collection_title="城市漫游", series_title="示例番剧", season_title="第一季",
                          section_title="正片", episode_title="出发", episode_number="01")
         for key, preview in self._template_previews.items():
@@ -1051,26 +1056,7 @@ class SettingsDialog(AppDialog):
             if not valid:
                 self._show_validation(entry, message)
                 return False
-        values = {
-            key: key
-            for key in (
-                "title",
-                "author",
-                "bvid",
-                "page",
-                "page_padded",
-                "part",
-                "part_suffix",
-                "collection",
-                "series",
-                "season",
-                "section",
-                "episode",
-                "episode_number",
-                "quality",
-                "codec",
-            )
-        }
+        values = {key: key for key in NAMING_FIELDS}
         for entry in (self._path_template, self._multipart_path_template, self._bangumi_path_template):
             try:
                 render_path_template(entry.text(), values)

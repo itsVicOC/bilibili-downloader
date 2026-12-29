@@ -98,6 +98,25 @@ def test_long_titles_keep_110_distinct_page_names(mode, quality, extension):
     )
 
 
+def test_publication_fields_use_beijing_time_and_survive_task_reload():
+    # 2026-01-01 16:05:06 UTC is already January 2 in Beijing.
+    info = multipart().model_copy(update={"pubdate": 1767283506})
+    settings = AppSettings(multipart_path_template="{pubdate}/{pubtime} - {page_padded}")
+    item = DownloadItem(
+        video_info=info.for_page(info.pages[1]), path_template=settings.template_for(info)
+    )
+    expected = Path("2026-01-02") / "00-05-06 - 002.mp4"
+    assert item.relative_output_path == expected
+    assert DownloadItem.model_validate_json(item.model_dump_json()).relative_output_path == expected
+
+
+@pytest.mark.parametrize("timestamp", [0, -1, 10**20])
+def test_missing_publication_fields_do_not_invent_a_date(timestamp):
+    info = VideoInfo(title="示例", pubdate=timestamp)
+    item = DownloadItem(video_info=info, path_template="{pubdate}{pubtime}{title}")
+    assert item.filename == "示例.mp4"
+
+
 def test_settings_migrate_custom_templates_and_directory_fingerprints(tmp_path):
     assert (
         AppSettings(path_template="{author}/{part}").multipart_path_template
@@ -884,6 +903,18 @@ def test_naming_previews_use_audio_quality_and_keep_absolute_path_in_tooltip(
     assert str(tmp_path / "output") in preview.toolTip()
     assert preview.toolTip().endswith(".flac")
     assert not panel._template_fields.toggle.isChecked()
+
+
+def test_publication_fields_in_all_naming_previews(workspace):
+    panel = workspace._settings_page
+    template = "{pubdate}_{pubtime} - {title}"
+    keys = ("path_template", "multipart_path_template", "bangumi_path_template")
+    for key in keys:
+        panel._controls[key].setText(template)
+        assert "2026-01-02_00-05-06 - 星轨旅记" in panel._template_previews[key].toolTip()
+    assert panel.validate()
+    settings = AppSettings.model_validate_json(panel.get_settings().model_dump_json())
+    assert all(getattr(settings, key) == template for key in keys)
 
 
 def test_batch_summary_counts_expanded_pages(workspace):

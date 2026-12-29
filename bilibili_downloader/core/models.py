@@ -1,6 +1,7 @@
 """Pydantic data models for Bilibili API responses."""
 
 import re
+from datetime import datetime, timedelta, timezone
 from enum import Enum, IntEnum
 from pathlib import Path
 from typing import Literal, Optional
@@ -220,6 +221,17 @@ class ContentCollection(BaseModel):
     failures: list[ContentFailure] = Field(default_factory=list)
 
 
+def _publication_fields(timestamp: int) -> tuple[str, str]:
+    """Keep archive paths stable across machines, using Bilibili's Beijing time."""
+    if timestamp <= 0:
+        return "", ""
+    try:
+        published = datetime.fromtimestamp(timestamp, timezone(timedelta(hours=8)))
+    except (OSError, OverflowError, ValueError):
+        return "", ""
+    return published.date().isoformat(), published.strftime("%H-%M-%S")
+
+
 class DownloadItem(BaseModel):
     """Tracks a single download task."""
     video_info: VideoInfo
@@ -263,6 +275,7 @@ class DownloadItem(BaseModel):
         part = page.part if page else ""
         page_number = page.page if page else 1
         part = part or f"P{page_number}"
+        pubdate, pubtime = _publication_fields(info.pubdate)
         suffix = (".flac" if self.selected_audio_quality == 30251 else ".m4a") if self.output_mode == OutputMode.AUDIO else ".mp4"
         stem = render_path_template(
             self.path_template,
@@ -270,6 +283,8 @@ class DownloadItem(BaseModel):
                 "title": info.title,
                 "author": info.author or info.owner_name,
                 "bvid": info.bvid,
+                "pubdate": pubdate,
+                "pubtime": pubtime,
                 "page": str(page_number),
                 "page_padded": str(page_number).zfill(max(3, len(str(max((p.page for p in info.pages), default=1))))),
                 "part": part,
@@ -577,6 +592,8 @@ class AppSettings(BaseModel):
                 "title": "title",
                 "author": "author",
                 "bvid": "BV1xx",
+                "pubdate": "2026-01-02",
+                "pubtime": "00-05-06",
                 "page": "1",
                 "page_padded": "001",
                 "part": "part",

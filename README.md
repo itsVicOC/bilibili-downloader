@@ -266,6 +266,8 @@ python -m bilibili_downloader download \
   --codec 12
 ```
 
+要按发布时间归档，可在命名模板或 `--path-template` 中使用 `{pubdate}/{pubtime} - {title}`，例如 `2026-01-02/00-05-06 - 星轨旅记.mp4`。日期和时间按北京时间计算，缺失时两个字段均留空。
+
 运行 `python -m bilibili_downloader --help` 或阅读[用户指南的 CLI 章节](docs/USER_GUIDE.md#cli)查看全部参数。
 
 `ep123`、`ss123` 和合集 URL 中的数字是格式示例，请替换为实际来源。CLI 首次交互下载会要求确认版权提示；非交互环境需显式传入 `--acknowledge-copyright`。
