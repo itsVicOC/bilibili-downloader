@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 from PIL import Image
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLineEdit, QWidget
 
 from bilibili_downloader.core import appearance
 from bilibili_downloader.core.appearance import BackgroundStore, prepare_background
@@ -26,12 +27,14 @@ def restore_app_theme(qapp):
         qapp.styleSheet(),
         qapp.property("darkTheme"),
         qapp.property("colorTheme"),
+        qapp.property("appearanceMode"),
     )
     yield
     qapp.setFont(previous[0])
     qapp.setPalette(previous[1])
     qapp.setProperty("darkTheme", previous[3])
     qapp.setProperty("colorTheme", previous[4])
+    qapp.setProperty("appearanceMode", previous[5])
     qapp.setStyleSheet(previous[2])
 
 
@@ -268,6 +271,68 @@ def test_saved_appearance_applies_without_recreating_workspaces(
     assert window._save_settings()
     assert window._settings.appearance.backgrounds.download == ""
     assert len(list(window._background_store.directory.glob("*.png"))) == 1
+
+
+def test_mode_change_notifies_once_with_hidden_controls_up_to_date(qapp, qtbot):
+    theme = ThemeManager(qapp, mode="light")
+    page = QWidget()
+    qtbot.addWidget(page)
+    field = QLineEdit(page)
+    page.ensurePolished()
+    light_text = field.palette().text().color()
+    observed = []
+    theme.changed.connect(lambda: observed.append((theme.mode, field.palette().text().color())))
+    try:
+        for mode in ("dark", "light", "system"):
+            theme.set_mode(mode)
+            qapp.processEvents()
+            assert observed == [(mode, field.palette().text().color())]
+            assert not field.isVisible()
+            if mode != "system":
+                assert (observed[0][1] != light_text) == (mode == "dark")
+            observed.clear()
+    finally:
+        qapp.styleHints().colorSchemeChanged.disconnect(theme._on_color_scheme_changed)
+        theme.deleteLater()
+
+
+def test_theme_fade_cancels_on_resize_and_respects_animation_setting(qapp, qtbot, tmp_path):
+    from shiboken6 import isValid
+
+    from bilibili_downloader.gui.main_window import MainWindow
+
+    manager = ThemeManager(qapp)
+    config = ConfigManager(tmp_path / "config.json")
+    config.save(AppSettings(output_dir=str(tmp_path / "downloads")))
+    window = MainWindow(config, theme_manager=manager, startup_paused=True)
+    qtbot.addWidget(window)
+    previous = qapp.property("uiAnimationsEnabled")
+    try:
+        window.resize(1100, 760)
+        window.show()
+        qapp.processEvents()
+        qapp.setProperty("uiAnimationsEnabled", True)
+        manager.set_mode("light" if manager.is_dark else "dark")
+        fade = manager._fade
+        assert fade.isVisible() and fade.testAttribute(Qt.WA_TransparentForMouseEvents)
+        window.resize(900, 640)
+        assert not fade.isVisible()
+        manager.set_mode("light" if manager.is_dark else "dark")
+        current = manager._fade
+        manager.set_mode("light" if manager.is_dark else "dark")
+        assert not current.isVisible()
+        latest = manager._fade
+        qtbot.waitUntil(lambda: not isValid(latest))
+        assert not isValid(current)
+        qapp.setProperty("uiAnimationsEnabled", False)
+        manager.set_mode("light" if manager.is_dark else "dark")
+        assert manager._fade is None
+    finally:
+        qapp.setProperty("uiAnimationsEnabled", previous)
+        window.hide()
+        manager.set_mode("system")
+        qapp.styleHints().colorSchemeChanged.disconnect(manager._on_color_scheme_changed)
+        manager.deleteLater()
 
 
 def test_theme_switch_keeps_system_mode(qapp):

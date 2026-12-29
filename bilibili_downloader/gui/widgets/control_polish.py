@@ -66,6 +66,11 @@ class _FocusRing(QWidget):
 
 
 class ControlPolish(QObject):
+    def schedule_fit(self, target):
+        if isinstance(target, (QPushButton, QLineEdit, QAbstractSpinBox, QComboBox)) and not getattr(target, "_detail_font_pending", False):
+            target._detail_font_pending = True
+            QTimer.singleShot(0, target, lambda: self._fit_text(target))
+
     def _fit_text(self, target):
         target._detail_font_pending = False
         if target.objectName() == "FooterPath":
@@ -111,10 +116,8 @@ class ControlPolish(QObject):
             if target.parentWidget().isClearButtonEnabled():
                 target.setAccessibleName("清除输入")
                 target.setToolTip("清除输入")
-        if kind in (QEvent.Show, QEvent.FontChange, QEvent.StyleChange) and not getattr(target, "_detail_font_pending", False):
-            if isinstance(target, (QPushButton, QLineEdit, QAbstractSpinBox, QComboBox)):
-                target._detail_font_pending = True
-                QTimer.singleShot(0, target, lambda: self._fit_text(target))
+        if kind in (QEvent.Show, QEvent.FontChange, QEvent.StyleChange):
+            self.schedule_fit(target)
         if kind == QEvent.ContextMenu and isinstance(target, (QLineEdit, QPlainTextEdit, QTextEdit)) and not isinstance(target, QTextBrowser):
             menu = text_context_menu(target)
             menu.exec(event.globalPos())

@@ -153,6 +153,27 @@ def test_clear_chrome_preserves_more_stripe_detail(qapp, dark):
     assert brightness_spread(glass.clear_image) >= 1.20 * brightness_spread(glass.image) > 0
 
 
+def test_glass_reuses_previous_theme_but_invalidates_on_resize_blur_and_clear(qapp):
+    glass = GlassBackdrop()
+    wallpaper = QImage(80, 60, QImage.Format_RGB32)
+    wallpaper.fill(QColor("#45789a"))
+
+    def prepare(dark, size=QSize(80, 60), blur=18):
+        glass.prepare(wallpaper.cacheKey(), size, lambda painter, rect: painter.drawImage(rect, wallpaper),
+                      dark, theme_palette(dark), blur)
+        return tuple(p.cacheKey() for p in (glass.image, glass.clear_image, glass.reading, glass.original))
+
+    light = prepare(False)
+    dark = prepare(True)
+    assert prepare(False) == light
+    assert prepare(True) == dark
+    less_blur = prepare(False, blur=8)
+    assert less_blur != light
+    assert prepare(True, QSize(72, 54)) != dark
+    glass.clear()
+    assert prepare(False, blur=8) != less_blur
+
+
 def test_header_handoff_reuses_one_cached_fade_and_scroll_edge_is_mouse_transparent(qtbot):
     glass = GlassBackdrop()
     size = QSize(440, 240)

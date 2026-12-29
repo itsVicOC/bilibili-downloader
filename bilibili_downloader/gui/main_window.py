@@ -3198,6 +3198,12 @@ class MainWindow(QMainWindow):
         self._show_settings_tab(SettingsSection.ABOUT)
         self._updates.check(self._settings_page._update_channel.currentData())
 
+    def theme_event_filters(self):
+        # Keep application-level filters in their original installation order.
+        if not hasattr(self, "_clipboard"):  # Initial theme is applied before the window is built.
+            return ()
+        return self.backdrop._readability, self._dialog_placement, self._clipboard
+
     def _sync_appearance_mode(self):
         mode = self._settings.appearance.mode
         self._mode_actions[mode].setChecked(True)
