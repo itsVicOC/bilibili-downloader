@@ -5,9 +5,11 @@ import sys
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QAbstractButton, QAbstractItemView, QComboBox, QTabBar
+from shiboken6 import isValid
 
 from bilibili_downloader.gui.resources import load_stylesheet
 from bilibili_downloader.gui.resources.styles import theme_palette
+from bilibili_downloader.gui.widgets.motion import ThemeFade
 
 DEFAULT_FONT_POINT_SIZE = 10.5
 REFERENCE_LOGICAL_DPI = 96.0
@@ -65,6 +67,8 @@ class ThemeManager(QObject):
             install_control_polish,
         )
         install_control_polish(app)
+        self._setting_mode = False
+        self._fade = None
         self._is_dark = False
         self._theme_id = theme_id
         self._mode = "system"
@@ -116,7 +120,20 @@ class ThemeManager(QObject):
         return self._mode
 
     def set_mode(self, mode: str) -> None:
+        previous = self._mode
         self._mode = mode if mode in ("system", "light", "dark") else "system"
+        self._setting_mode = True
+        try:
+            self._set_scheme()
+            self.apply_theme(self._system_prefers_dark() if self._mode == "system" else self._mode == "dark")
+        except Exception:
+            self._mode = previous
+            self._set_scheme()
+            raise
+        finally:
+            self._setting_mode = False
+
+    def _set_scheme(self):
         hints = self._app.styleHints()
         if hasattr(hints, "setColorScheme"):
             hints.setColorScheme({
@@ -124,11 +141,15 @@ class ThemeManager(QObject):
                 "light": Qt.ColorScheme.Light,
                 "dark": Qt.ColorScheme.Dark,
             }[self._mode])
-        self.apply_theme(self._system_prefers_dark() if self._mode == "system" else self._mode == "dark")
 
     def set_color_theme(self, theme_id: str) -> None:
+        previous = self._theme_id
         self._theme_id = theme_id if theme_id in ("star_trail", "bilibili_blue") else "star_trail"
-        self.apply_theme(self._is_dark)
+        try:
+            self.apply_theme(self._is_dark)
+        except Exception:
+            self._theme_id = previous
+            raise
 
     def _system_prefers_dark(self) -> bool:
         scheme = self._app.styleHints().colorScheme()
@@ -139,7 +160,8 @@ class ThemeManager(QObject):
         return self._native_dark
 
     def _on_color_scheme_changed(self, scheme):
-        if self._mode != "system":
+        # setColorScheme can synchronously emit colorSchemeChanged.
+        if self._setting_mode or self._mode != "system":
             return
         if scheme == Qt.ColorScheme.Unknown:
             self.apply_theme(self._system_prefers_dark())
@@ -148,10 +170,9 @@ class ThemeManager(QObject):
 
     def apply_theme(self, is_dark: bool) -> None:
         """Apply a theme immediately; also useful for visual verification."""
-        self._is_dark = is_dark
-        self._app.setProperty("darkTheme", is_dark)
-        self._app.setProperty("colorTheme", self._theme_id)
-        self._app.setProperty("appearanceMode", self._mode)
+        sheet = load_stylesheet(
+            is_dark, font_scale=self._font_scale, font_family=self._font_family, theme_id=self._theme_id,
+        )
         colors = theme_palette(is_dark, self._theme_id)
         palette = QPalette(self._app.palette())
         for role, color in (
@@ -167,16 +188,58 @@ class ThemeManager(QObject):
             (QPalette.HighlightedText, colors.text_selection_text),
         ):
             palette.setColor(role, QColor(color))
-        self._app.setPalette(palette)
-        self._app.setStyleSheet(
-            load_stylesheet(
-                is_dark, font_scale=self._font_scale, font_family=self._font_family,
-                theme_id=self._theme_id,
-            )
-        )
+        window = next((w for w in self._app.topLevelWidgets() if getattr(w, "_theme_manager", None) is self), None)
+        if self._fade is not None and isValid(self._fade):
+            self._fade.dismiss()
+        self._fade = None
+        frame = None
+        if (window is not None and window.isVisible() and not window.isMinimized()
+                and is_dark != self._is_dark and self._app.property("uiAnimationsEnabled") is not False):
+            frame = window.grab()
+        self._replace_styles(window, palette, sheet, is_dark)
+        self._is_dark = is_dark
         for widget in self._app.topLevelWidgets():
             widget.setProperty("darkTheme", is_dark)
             widget.style().unpolish(widget)
             widget.style().polish(widget)
             widget.update()
+        if (frame is not None and not frame.isNull() and isValid(window) and window.isVisible()
+                and window.size() == frame.deviceIndependentSize().toSize()):
+            self._fade = ThemeFade(window, frame)
         self.changed.emit()
+
+    def _replace_styles(self, window, palette, sheet, is_dark):
+        app = self._app
+        old_sheet, old_palette = app.styleSheet(), app.palette()
+        properties = {"darkTheme": is_dark, "colorTheme": self._theme_id, "appearanceMode": self._mode}
+        previous = {name: app.property(name) for name in properties}
+        filters = [app._control_polish, app._button_focus_filter]
+        if window is not None:
+            filters.extend(window.theme_event_filters())
+        filters = [f for f in filters if f is not None and isValid(f) and not getattr(f, "_disposed", False)]
+        # Avoid Python callbacks for each control during Qt's global style change.
+        for obj in filters:
+            app.removeEventFilter(obj)
+        try:
+            for name, value in properties.items():
+                app.setProperty(name, value)
+            if old_sheet:
+                app.setStyleSheet("")
+            app.setPalette(palette)
+            app.setStyleSheet(sheet)
+        except Exception:
+            for name, value in previous.items():
+                app.setProperty(name, value)
+            app.setPalette(old_palette)
+            app.setStyleSheet(old_sheet)
+            raise
+        finally:
+            for obj in filters:
+                if isValid(obj) and not getattr(obj, "_disposed", False):
+                    app.installEventFilter(obj)
+            # Keep quit handling active during the refresh and restore its priority.
+            lifecycle = getattr(window, "_lifecycle", None)
+            if lifecycle is not None and isValid(lifecycle) and not lifecycle._disposed:
+                app.installEventFilter(lifecycle)
+        for widget in app.allWidgets():
+            app._control_polish.schedule_fit(widget)

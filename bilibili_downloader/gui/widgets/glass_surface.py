@@ -29,6 +29,7 @@ class GlassBackdrop:
     """Cached wallpaper and contrast-adjusted glass for one rendering surface."""
 
     def __init__(self):
+        self._previous = None
         self.key = None
         self.image = QPixmap()
         self.clear_image = QPixmap()
@@ -42,6 +43,7 @@ class GlassBackdrop:
         self._handoff = QImage()
 
     def clear(self):
+        self._previous = None
         self.key = None
         self.image = QPixmap()
         self.clear_image = QPixmap()
@@ -56,6 +58,19 @@ class GlassBackdrop:
             return
         if size.isEmpty():
             self.clear()
+            return
+        # Keep one alternate theme, without retaining a history of resize frames.
+        previous = self._previous
+        self._previous = None
+        if self.key is not None and dark != self.dark:
+            self._previous = (
+                self.key, self.image, self.clear_image, self.reading, self.original,
+                self.scale, self.dark, self.ambient, self.outline,
+            )
+        if previous is not None and previous[0] == key:
+            (self.key, self.image, self.clear_image, self.reading, self.original,
+             self.scale, self.dark, self.ambient, self.outline) = previous
+            self._handoff_key = None
             return
         # Controls never enter the backdrop, and a smooth color field can use a smaller cache.
         sample = size.scaled(QSize(240, 180) if ambient else QSize(1200, 900), Qt.KeepAspectRatio)
