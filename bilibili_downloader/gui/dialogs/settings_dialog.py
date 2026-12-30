@@ -45,6 +45,7 @@ from bilibili_downloader.core.models import (
 from bilibili_downloader.core.recorder import check_recorder, find_recorder
 from bilibili_downloader.gui.dialogs.file_picker import file_picker
 from bilibili_downloader.gui.dialogs.workflow import WorkflowDialog
+from bilibili_downloader.gui.resources.paths import background_path
 from bilibili_downloader.gui.resources.styles import UI_METRICS
 from bilibili_downloader.gui.settings_sections import APPEARANCE_MODES, SettingsSection
 from bilibili_downloader.gui.widgets.appearance_preview import (
@@ -77,6 +78,7 @@ from bilibili_downloader.gui.widgets.download_options import (
     DownloadOptions,
 )
 from bilibili_downloader.gui.widgets.glass_surface import ScrollAreaSurface
+from bilibili_downloader.gui.widgets.workspace_background import background_file_key
 from bilibili_downloader.utils.validators import render_path_template
 
 NAMING_FIELDS = {
@@ -839,7 +841,33 @@ class SettingsDialog(AppDialog):
         else:
             picker.open_file("选择可执行文件", entry.text(), "", selected)
 
+    def _background_files(self, settings):
+        try:
+            return tuple(
+                background_file_key(background_path(getattr(settings.appearance.backgrounds, name), self._background_store))
+                for name in WORKSPACE_NAMES
+            )
+        except OSError:
+            return None
+
+    def refresh_settings(self, settings):
+        files = self._background_files(settings)
+        if files is None or files != self._loaded_files or settings != self._settings or any(
+            isinstance(control, QLineEdit) and control.text() != _setting_value(settings, key)
+            for key, control in self._controls.items()
+        ):
+            self.load_settings(settings)
+            return
+        for control in self._controls.values():
+            if isinstance(control, QLineEdit):
+                control.setCursorPosition(0)
+        for row in self._field_rows.values():
+            if row.error.text() or row.control.property("invalid"):
+                row.set_error("")
+        self._refresh_previews()
+
     def load_settings(self, settings, *, keep_directory_choices=False):
+        self._loaded_files = self._background_files(settings)
         previous_channel = self._update_channel.currentData()
         self._settings = settings.model_copy(deep=True)
         for _, choice in (() if keep_directory_choices else getattr(self, "_directory_choices", {}).values()):
@@ -872,6 +900,11 @@ class SettingsDialog(AppDialog):
         for workspace, picker in self._background_pickers.items():
             picker.set_reference(getattr(settings.appearance.backgrounds, workspace))
             picker.set_visibility(getattr(settings.appearance.background_visibility, workspace))
+        self._refresh_previews()
+        if previous_channel != self._update_channel.currentData():
+            self.update_channel_changed.emit()
+
+    def _refresh_previews(self):
         self._notice.set_message("")
         for notice in self._probe_notices.values():
             notice.set_message("")
@@ -879,11 +912,9 @@ class SettingsDialog(AppDialog):
         self._draft_changed()
         self._sync_appearance_preview()
         self._sync_glass_blur()
-        self.sync_appearance_mode(settings.appearance.mode)
+        self.sync_appearance_mode(self._settings.appearance.mode)
         self._all_subtitles_check.setEnabled(self._subtitle_check.isChecked())
         self._update_template_previews()
-        if previous_channel != self._update_channel.currentData():
-            self.update_channel_changed.emit()
 
     def sync_close_action(self, action):
         """Rebase just this preference without overwriting other edited fields."""

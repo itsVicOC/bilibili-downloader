@@ -25,10 +25,20 @@ from bilibili_downloader.gui.resources.styles import (
 HEADER_BLEND_HEIGHT = 16
 
 
+def glass_sample(size, ambient=False):
+    sample = size.scaled(QSize(240, 180) if ambient else QSize(1200, 900), Qt.KeepAspectRatio)
+    if sample.width() > size.width():
+        sample = size
+    sample = sample.expandedTo(QSize(1, 1))
+    return sample, (sample.width() / size.width(), sample.height() / size.height())
+
+
 class GlassBackdrop:
     """Cached wallpaper and contrast-adjusted glass for one rendering surface."""
 
-    def __init__(self):
+    def __init__(self, *, history_limit=0):
+        self.history_limit = history_limit
+        self._history = []
         self.key = None
         self.image = QPixmap()
         self.clear_image = QPixmap()
@@ -42,6 +52,7 @@ class GlassBackdrop:
         self._handoff = QImage()
 
     def clear(self):
+        self._history = []
         self.key = None
         self.image = QPixmap()
         self.clear_image = QPixmap()
@@ -50,27 +61,48 @@ class GlassBackdrop:
         self._handoff_key = None
         self._handoff = QImage()
 
+    def remember(self, key, images, scale, outline):
+        if not self.history_limit or key == self.key:
+            return
+        self._history = [(key, images, scale, outline)] + [
+            item for item in self._history if item[0] != key and item[0][1:3] == key[1:3]
+        ][:self.history_limit - 1]
+
+    def contains(self, key):
+        return key == self.key or any(item[0] == key for item in self._history)
+
     def prepare(self, key, size, render, dark, colors, blur=DEFAULT_GLASS_BLUR, *, ambient=False, protected=False):
-        key = (key, size.width(), size.height(), dark, colors, ambient, None if ambient else (blur, protected))
+        key = glass_key(key, size, dark, colors, blur, ambient, protected)
         if key == self.key:
             return
         if size.isEmpty():
             self.clear()
             return
+        cached = next((item for item in self._history if item[0] == key), None)
+        if cached:
+            self._history.remove(cached)
+        previous = self.key
+        self.key = None
+        if previous and previous[1:3] == key[1:3]:
+            self.remember(previous, (self.image, self.clear_image, self.reading, self.original), self.scale, self.outline)
+        elif previous:
+            self._history = []
+        if cached:
+            self.key, images, self.scale, self.outline = cached
+            self.image, self.clear_image, self.reading, self.original = images
+            self.dark, self.ambient = dark, ambient
+            self._handoff_key = None
+            return
         # Controls never enter the backdrop, and a smooth color field can use a smaller cache.
-        sample = size.scaled(QSize(240, 180) if ambient else QSize(1200, 900), Qt.KeepAspectRatio)
-        if sample.width() > size.width():
-            sample = size
-        sample = sample.expandedTo(QSize(1, 1))
-        self.scale = (sample.width() / size.width(), sample.height() / size.height())
+        sample, self.scale = glass_sample(size, ambient)
         base = QImage(sample, QImage.Format_RGBA8888)
         base.fill(Qt.transparent)
         painter = QPainter(base)
         painter.scale(*self.scale)
         render(painter, QRectF(QPoint(), size))
         painter.end()
-        picture = Image.frombytes("RGBA", (base.width(), base.height()), base.bits().tobytes()).convert("RGB")
         if ambient:
+            picture = Image.frombytes("RGBA", (base.width(), base.height()), base.bits().tobytes()).convert("RGB")
             raised = Image.new("RGB", picture.size, colors.surface_raised)
             paper = blend_color(colors.surface_raised, colors.text, .035) if dark else colors.surface
             reading = Image.new("RGB", picture.size, paper)
@@ -79,15 +111,8 @@ class GlassBackdrop:
             self.clear_image = self.image
             self.original = QPixmap()
         else:
-            self.original = QPixmap.fromImage(base)
-            strength = blur * self.scale[0]
-            softened = ImageEnhance.Color(picture).enhance(.95)
-            self.image = _material(softened, strength * .60, dark)
-            self.reading = (
-                _material(softened, strength * .43, dark, protected=protected)
-                if strength or protected else self.image
-            )
-            self.clear_image = _material(picture, strength * .24, dark, clear=True)
+            images = wallpaper_materials(base, blur * self.scale[0], dark, protected)
+            self.image, self.clear_image, self.reading, self.original = map(QPixmap.fromImage, images)
         self.key, self.dark, self.ambient = key, dark, ambient
         self.outline = QColor(colors.text if ambient else colors.card_border)
         self.outline.setAlpha(15 if ambient else 108)
@@ -246,6 +271,19 @@ class GlassBackdrop:
         painter.restore()
 
 
+def glass_key(scene, size, dark, colors, blur, ambient, protected):
+    return (scene, size.width(), size.height(), dark, colors, ambient, None if ambient else (blur, protected))
+
+
+def wallpaper_materials(base, strength, dark, protected):
+    picture = Image.frombytes("RGBA", (base.width(), base.height()), base.bits().tobytes()).convert("RGB")
+    softened = ImageEnhance.Color(picture).enhance(.95)
+    image = _material(softened, strength * .60, dark)
+    reading = _material(softened, strength * .43, dark, protected=protected) if strength or protected else image
+    clear = _material(picture, strength * .24, dark, clear=True)
+    return image, clear, reading, base
+
+
 def _material(source, strength, dark, *, clear=False, protected=False):
     low, high = wallpaper_tones(dark, clear=clear)
     gamma = .8 if dark else 1
@@ -254,13 +292,17 @@ def _material(source, strength, dark, *, clear=False, protected=False):
     if protected:
         paper = Image.new("RGB", material.size, "#252525" if dark else "#f3f3f3")
         material = Image.blend(material, paper, .86)
-    return _pixmap(material)
+    return _image(material)
 
 
 def _pixmap(source):
+    return QPixmap.fromImage(_image(source))
+
+
+def _image(source):
     rgba = source.convert("RGBA")
     image = QImage(rgba.tobytes(), rgba.width, rgba.height, rgba.width * 4, QImage.Format_RGBA8888)
-    return QPixmap.fromImage(image.copy())
+    return image.copy()
 
 
 def paint_widget_glass(widget, *, clear_below=None):
