@@ -570,7 +570,7 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
         background: transparent; border-color: transparent;
     }}
     QTableView#FileInventory QHeaderView::section:first {{ padding-left: 114px; }}
-    QWidget[customBackground="true"] QWidget[readingView="true"] QHeaderView::section {{ color: {wallpaper_palette(p, is_dark, clear=False).muted}; }}
+    QWidget[navWallpaper="true"] QWidget[readingView="true"] QHeaderView::section {{ color: {wallpaper_palette(p, is_dark, clear=False).muted}; }}
     QTableView[readingView="true"]::item, QTreeWidget[readingView="true"]::item {{
         border-bottom: 1px solid {translucent(p.text, TABLE_DIVIDER_OPACITY)};
     }}
@@ -599,8 +599,8 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     }}
     QTabBar::tab:selected {{ background: {p.subtle_selection}; color: {p.active_text}; border-bottom-color: {p.accent}; }}
     QTabBar::tab:hover:!selected {{ background: {p.control_hover}; color: {p.text}; }}
-    QWidget[customBackground="true"] QTabBar::tab:!selected {{ background: {translucent(p.surface_raised, WALLPAPER_CONTROL_OPACITY)}; color: {w.muted}; }}
-    QWidget[customBackground="true"] QTabBar::tab:hover:!selected {{ background: {p.control_hover}; color: {p.text}; }}
+    QWidget[navWallpaper="true"] QTabBar::tab:!selected {{ background: {translucent(p.surface_raised, WALLPAPER_CONTROL_OPACITY)}; color: {w.muted}; }}
+    QWidget[navWallpaper="true"] QTabBar::tab:hover:!selected {{ background: {p.control_hover}; color: {p.text}; }}
     QTabWidget#WorkspaceTabs::pane {{ padding-top: 12px; }}
     QTabBar#WorkspaceTabBar {{ border: none; background: transparent; outline: none; }}
     QTabBar#WorkspaceTabBar::tab {{
@@ -611,8 +611,8 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     QTabBar#WorkspaceTabBar::tab:selected {{
         background: transparent; color: {p.active_text}; font-weight: 600; border-color: transparent;
     }}
-    QWidget[customBackground="true"] QTabBar#WorkspaceTabBar::tab:!selected {{ background: transparent; color: {w.muted}; }}
-    QWidget[customBackground="true"] QTabBar#WorkspaceTabBar::tab:hover:!selected {{ background: {p.control_hover}; color: {p.text}; }}
+    QWidget[navWallpaper="true"] QTabBar#WorkspaceTabBar::tab:!selected {{ background: transparent; color: {w.muted}; }}
+    QWidget[navWallpaper="true"] QTabBar#WorkspaceTabBar::tab:hover:!selected {{ background: {p.control_hover}; color: {p.text}; }}
     QTabBar#WorkspaceTabBar::tab:disabled {{ color: {p.disabled}; }}
     QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
     QScrollArea[readingSurface="true"] {{ border: {m.surface_inset}px solid transparent; border-radius: {m.card_radius}px; }}
@@ -667,18 +667,18 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     #ActionBar[glassSurface="true"], #OutputActionBar[glassSurface="true"],
     #SectionCard[glassSurface="true"],
     #HeroPanel[glassSurface="true"] {{ background: transparent; border: none; }}
-    QWidget[customBackground="true"] QWidget[readingSurface="true"] {{ background: transparent; }}
-    QWidget[customBackground="true"] QLabel#FieldLabel,
-    QWidget[customBackground="true"] QLabel#Caption, QWidget[customBackground="true"] QLabel#DialogCaption,
-    QWidget[customBackground="true"] QLabel#MetaLabel, QWidget[customBackground="true"] QLabel#MutedLabel,
-    QWidget[customBackground="true"] QLabel#InfoChip, QStatusBar[glassSurface="true"] {{ color: {w.muted}; }}
-    QWidget[customBackground="true"] QLabel#FieldError {{ color: {w.danger}; }}
-    QWidget[customBackground="true"] QPushButton#NavButton {{ color: {w.muted}; }}
-    QWidget[customBackground="true"] #SelectionBar QPushButton:enabled {{
+    QWidget[navWallpaper="true"] QWidget[readingSurface="true"] {{ background: transparent; }}
+    QWidget[navWallpaper="true"] QLabel#FieldLabel,
+    QWidget[navWallpaper="true"] QLabel#Caption, QWidget[navWallpaper="true"] QLabel#DialogCaption,
+    QWidget[navWallpaper="true"] QLabel#MetaLabel, QWidget[navWallpaper="true"] QLabel#MutedLabel,
+    QWidget[navWallpaper="true"] QLabel#InfoChip, QStatusBar[glassSurface="true"] {{ color: {w.muted}; }}
+    QWidget[navWallpaper="true"] QLabel#FieldError {{ color: {w.danger}; }}
+    QWidget[navWallpaper="true"] QPushButton#NavButton {{ color: {w.muted}; }}
+    QWidget[navWallpaper="true"] #SelectionBar QPushButton:enabled {{
         background: {translucent(p.surface_raised, WALLPAPER_CONTROL_OPACITY)}; border-color: {w.control_border}; color: {w.muted};
     }}
-    QWidget[customBackground="true"] #SelectionBar QPushButton:enabled:hover {{ background: {p.surface_raised}; }}
-    QWidget[customBackground="true"] #SelectionBar QPushButton[keyboardFocus="true"]:enabled:focus {{ border-color: {w.focus}; }}
+    QWidget[navWallpaper="true"] #SelectionBar QPushButton:enabled:hover {{ background: {p.surface_raised}; }}
+    QWidget[navWallpaper="true"] #SelectionBar QPushButton[keyboardFocus="true"]:enabled:focus {{ border-color: {w.focus}; }}
     #SectionCard[sectionStyle="plain"], #Panel[sectionStyle="plain"] {{
         background: transparent; border: none; border-top: 1px solid {p.card_border}; border-radius: 0;
     }}
@@ -733,7 +733,7 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     editors = ("QLineEdit", "QComboBox", "QSpinBox", "QTextEdit", "QPlainTextEdit")
 
     def wallpaper_editors(state=""):
-        return ", ".join(f'QWidget[customBackground="true"] {kind}{state}' for kind in editors)
+        return ", ".join(f'QWidget[navWallpaper="true"] {kind}{state}' for kind in editors)
 
     stylesheet += f"""
     {wallpaper_editors(':enabled')} {{ background: {translucent(p.surface_raised, 224)}; border-color: {w.control_border}; }}
@@ -742,8 +742,8 @@ def build_component_overrides(is_dark: bool, theme_id: str = "star_trail") -> st
     {wallpaper_editors('[invalid="true"]:enabled')} {{ border-color: {w.danger_border}; }}
     {wallpaper_editors('[invalid="true"]:enabled:focus')}, {wallpaper_editors('[invalid="true"]:enabled:hover')} {{ border-color: {w.danger_border}; }}
     """
-    surfaces = ('QWidget[customBackground="true"] QWidget[readingSurface="true"]',
-                'QWidget[customBackground="true"] QWidget[glassSurface="true"]',
+    surfaces = ('QWidget[navWallpaper="true"] QWidget[readingSurface="true"]',
+                'QWidget[navWallpaper="true"] QWidget[glassSurface="true"]',
                 'QDialog[customBackground="true"]')
     for state, opacity in ((":enabled", READING_FIELD_OPACITY), (":enabled:hover", 100)):
         selectors = ", ".join(f'{surface} {kind}{state}' for surface in surfaces for kind in editors)
