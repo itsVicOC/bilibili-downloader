@@ -16,6 +16,7 @@ from bilibili_downloader.core.downloader import (
     _response_total_size,
     _stream_urls,
 )
+from bilibili_downloader.core.errors import classify_error
 from bilibili_downloader.core.models import (
     DownloadItem,
     OutputMode,
@@ -168,6 +169,29 @@ def test_download_failure_log_does_not_expose_signed_url(
 
     assert "upos-sz.bilivideo.com" in caplog.text
     assert "token=secret" not in caplog.text
+
+
+def test_invalid_media_candidates_are_tried_once(tmp_path, caplog):
+    api = BilibiliAPIClient()
+    try:
+        downloader = StreamDownloader(api, str(tmp_path), max_retries=5)
+        stream = StreamInfo(
+            base_url="https://[bad",
+            backup_url=["https://a.bilivideo.cn:4483/video.m4s?token=private"],
+        )
+        with caplog.at_level(logging.DEBUG, logger=downloader_module.__name__):
+            with pytest.raises(RuntimeError) as failure:
+                downloader._download_stream(stream, tmp_path / "video.m4s", [].append)
+    finally:
+        api.close()
+
+    attempts = [r for r in caplog.records if r.name == downloader_module.__name__]
+    assert len(attempts) == 2
+    assert all("attempt 1 " in record.getMessage() for record in attempts)
+    message = classify_error(failure.value).user_message
+    assert "4483" in message and "重新解析" in message
+    assert "private" not in message + caplog.text
+    assert not (tmp_path / "video.m4s").exists()
 
 
 def test_download_stream_requires_at_least_one_url(tmp_path):
