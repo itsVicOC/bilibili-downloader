@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 import certifi
 import httpx
@@ -26,9 +26,8 @@ from bilibili_downloader.core.models import (
     VideoQuality,
 )
 from bilibili_downloader.utils.network import (
-    BILIBILI_RESOURCE_HOSTS,
     UntrustedResourceURLError,
-    trusted_https_url,
+    trusted_media_url,
 )
 
 logger = logging.getLogger(__name__)
@@ -407,11 +406,14 @@ class StreamDownloader:
             verify=SSL_CONTEXT,
         )
         with httpx.Client(transport=transport) as client:
+            rejected = set()
             for attempt in range(self._max_retries):
                 if self._cancelled:
                     raise RuntimeError("Download cancelled")
 
                 for candidate_index, url in enumerate(urls, start=1):
+                    if candidate_index in rejected:
+                        continue
                     try:
                         self._download_url(
                             client, url, dest, progress_callback, referer=referer, transfer=transfer,
@@ -435,15 +437,20 @@ class StreamDownloader:
                         OSError,
                         UntrustedResourceURLError,
                     ) as e:
-                        last_error = e
+                        if isinstance(e, UntrustedResourceURLError):
+                            rejected.add(candidate_index)
+                        else:
+                            last_error = e
                         logger.debug(
                             "Download attempt %d failed for CDN candidate %d "
                             "(%s): %s",
                             attempt + 1,
                             candidate_index,
-                            urlsplit(url).hostname or "unknown-host",
+                            "rejected" if candidate_index in rejected else urlsplit(url).hostname,
                             type(e).__name__,
                         )
+                        if len(rejected) == len(urls):
+                            raise RuntimeError(f"下载失败：{e}") from e
 
                 if attempt < self._max_retries - 1:
                     delay = _retry_delay(attempt, last_error)
@@ -471,7 +478,7 @@ class StreamDownloader:
         headers["Accept-Encoding"] = "identity"
         bounded = False
         body_failures = 0
-        current_url = trusted_https_url(url, BILIBILI_RESOURCE_HOSTS)
+        current_url = trusted_media_url(url)
         while True:
             if self._cancelled:
                 raise RuntimeError("Download cancelled")
@@ -501,9 +508,7 @@ class StreamDownloader:
                         location = response.headers.get("location")
                         if not location:
                             response.raise_for_status()
-                        redirected_url = trusted_https_url(
-                            urljoin(current_url, location), BILIBILI_RESOURCE_HOSTS,
-                        )
+                        redirected_url = trusted_media_url(location, base=current_url)
                         if redirected_url != current_url:
                             body_failures = 0
                         current_url = redirected_url

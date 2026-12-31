@@ -2,7 +2,13 @@
 
 import pytest
 
-from bilibili_downloader.utils.network import BILIBILI_RESOURCE_HOSTS, trusted_https_url
+from bilibili_downloader.utils.network import (
+    BILIBILI_RESOURCE_HOSTS,
+    MediaAddressError,
+    UntrustedResourceURLError,
+    trusted_https_url,
+    trusted_media_url,
+)
 from bilibili_downloader.utils.validators import (
     extract_aid,
     extract_bangumi_id,
@@ -218,3 +224,47 @@ def test_trusted_https_url_accepts_bilibili_akamai_media_host(port):
 def test_trusted_https_url_keeps_akamai_media_host_boundary(url):
     with pytest.raises(ValueError):
         trusted_https_url(url, BILIBILI_RESOURCE_HOSTS)
+
+
+@pytest.mark.parametrize("authority", [
+    "bilivideo.cn:8082", "mcdn.bilivideo.cn:8082",
+    "edge.mountaintoys.cn:4483", "cdn.edge.mountaintoys.cn:4483",
+])
+def test_extra_cdn_ports_are_media_only(authority):
+    url = f"https://{authority}/video.m4s"
+    assert trusted_media_url(url) == url
+    assert trusted_media_url("//" + authority + "/video.m4s") == url
+    assert trusted_media_url("audio.m4s", base=url) == f"https://{authority}/audio.m4s"
+    with pytest.raises(UntrustedResourceURLError):
+        trusted_https_url(url, BILIBILI_RESOURCE_HOSTS)
+
+
+@pytest.mark.parametrize("url", [
+    "https://bilivideo.cn:4483/v",
+    "https://edge.mountaintoys.cn:8082/v",
+    "https://mountaintoys.cn:4483/v",
+    "https://hdslb.com:8082/v",
+    "https://bilivideo.com:8082/v",
+    "https://bilivideo.cn:8443/v",
+    "https://notbilivideo.cn:8082/v",
+    "https://bilivideo.cn.example.org:8082/v",
+    "https://bilivideo.cn:65536/v",
+    "https://bilivideo.cn:bad/v",
+    "https://[bad",
+    "https://user:pass@bilivideo.cn:8082/v",
+    "https://@bilivideo.cn:8082/v",
+    "http://bilivideo.cn:8082/v",
+])
+def test_media_rejects_invalid_candidates_and_redirects(url):
+    with pytest.raises(MediaAddressError):
+        trusted_media_url(url)
+    with pytest.raises(MediaAddressError):
+        trusted_media_url(url, base="https://a.bilivideo.cn:8082/v")
+
+
+def test_media_redirect_checks_destination_port_independently():
+    base = "https://a.bilivideo.cn:8082/v"
+    target = "https://b.edge.mountaintoys.cn:4483/v"
+    assert trusted_media_url(target, base=base) == target
+    for url in ("https://a.bilivideo.com/v", "https://a.bilivideo.com:443/v"):
+        assert trusted_media_url(url, base=target) == url

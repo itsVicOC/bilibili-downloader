@@ -12,6 +12,7 @@ from bilibili_downloader.api.auth import AUTH_COOKIE_NAMES
 from bilibili_downloader.api.client import BilibiliAPIError
 from bilibili_downloader.api.endpoints import NAV_ENDPOINT, PLAYURL_ENDPOINT
 from bilibili_downloader.api.pgc import BangumiAccessError, BangumiAccessReason
+from bilibili_downloader.utils.network import MediaAddressError
 
 
 class ErrorCategory(str, Enum):
@@ -61,6 +62,11 @@ def classify_error(error: BaseException) -> ErrorDetails:
         cause = classify_error(error.__cause__)
         if cause.category != ErrorCategory.UNKNOWN:
             return cause
+    if isinstance(error, MediaAddressError):
+        return ErrorDetails(
+            ErrorCategory.INPUT, str(error),
+            "媒体地址未通过安全校验，请重新解析视频或检查客户端更新。",
+        )
     if isinstance(error, BangumiAccessError):
         category = (
             ErrorCategory.AUTHENTICATION
