@@ -1,8 +1,28 @@
 """A viewport-fixed backdrop shared by all persistent workspaces."""
 
 from PySide6.QtCore import QObject, QPoint, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QImageReader, QPainter, QPixmap, QRadialGradient
-from PySide6.QtWidgets import QApplication, QStackedWidget, QWidget
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QImageReader,
+    QPainter,
+    QPixmap,
+    QRadialGradient,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QStackedWidget,
+    QTabBar,
+    QTextEdit,
+    QWidget,
+)
 
 from bilibili_downloader.core.models import DEFAULT_GLASS_BLUR, BackgroundVisibility
 from bilibili_downloader.gui.resources.styles import (
@@ -17,17 +37,55 @@ from bilibili_downloader.gui.widgets.glass_surface import (
 )
 
 
+def background_file_key(path):
+    if path is None:
+        return None
+    stat = path.stat()
+    return str(path), stat.st_mtime_ns, stat.st_size, stat.st_ino
+
+
 def background_pixmap(path, size=None, *, pixel_art=False):
-    if path is None or path.stat().st_size > 64 * 1024 * 1024:
+    key = background_file_key(path)
+    if not key:
         return QPixmap()
+    app = QApplication.instance()
+    cache = vars(app).setdefault("_background_thumbnails", {})
+    token = (key, None if size is None else size.toTuple(), pixel_art)
+    if token not in cache:
+        pixmap = QPixmap.fromImage(read_background(key, size, pixel_art))
+        cache_image(cache, token, pixmap, 12 * 1024**2)
+        return pixmap
+    return QPixmap(cache[token])
+
+
+WORKSPACE_IMAGE_LIMIT = 48 * 1024**2
+
+
+def cache_image(cache, key, image, limit=WORKSPACE_IMAGE_LIMIT, *, prefetch=False):
+    cost = image.width() * image.height() * 4
+    if image.isNull() or cost > limit:
+        return
+    total = sum(p.width() * p.height() * 4 for p in cache.values()) + cost
+    while len(cache) >= 12 or total > limit:
+        if prefetch:
+            return
+        oldest = cache.pop(next(iter(cache)))
+        total -= oldest.width() * oldest.height() * 4
+    cache[key] = image
+
+
+def read_background(key, size=None, pixel_art=False):
+    path, _, length, _ = key
+    if length > 64 * 1024**2:
+        return QImage()
     reader = QImageReader(str(path))
     dimensions = reader.size()
     if not dimensions.isValid() or max(dimensions.width(), dimensions.height()) > 3840:
-        return QPixmap()
+        return QImage()
     if size is not None and not pixel_art:
         dimensions.scale(size, Qt.KeepAspectRatio)
         reader.setScaledSize(dimensions)
-    return QPixmap.fromImage(reader.read())
+    return reader.read()
 
 
 def paint_workspace_background(painter, rect, pixmap, is_dark, theme_id, visibility=None, *, builtin=False, pixel_art=False):
@@ -56,7 +114,8 @@ def paint_workspace_background(painter, rect, pixmap, is_dark, theme_id, visibil
     ratio = max(rect.width() / source.width(), rect.height() / source.height())
     crop = QRectF(0, 0, rect.width() / ratio, rect.height() / ratio)
     crop.moveCenter(source.center())
-    painter.drawPixmap(QRectF(rect), pixmap, crop)
+    draw = painter.drawImage if isinstance(pixmap, QImage) else painter.drawPixmap
+    draw(QRectF(rect), pixmap, crop)
     overlay = QColor(colors.background)
     overlay.setAlpha(background_overlay_alpha(is_dark, theme_id, visibility, builtin=builtin))
     painter.fillRect(rect, overlay)
@@ -65,14 +124,16 @@ def paint_workspace_background(painter, rect, pixmap, is_dark, theme_id, visibil
 class WindowBackdrop(QObject):
     """Use one crop and one glass cache in the host's coordinate space."""
 
-    def __init__(self, host):
+    def __init__(self, host, *, workspace=False):
         super().__init__(host)
         self.image = QPixmap()
         self._background_key = None
         self._builtin = False
         self._pixel_art = False
         self.visibility = BackgroundVisibility()
-        self.glass = GlassBackdrop()
+        self.style_roots = ()
+        self.images = {}
+        self.glass = GlassBackdrop(history_limit=3 if workspace else 0)
         self.blur = DEFAULT_GLASS_BLUR
         self.protected = True
         self._viewport_key = None
@@ -102,12 +163,17 @@ class WindowBackdrop(QObject):
 
     def set_background(self, path, *, builtin=False, pixel_art=False):
         try:
-            stat = path.stat() if path is not None else None
-            key = (str(path), stat.st_mtime_ns, stat.st_size, builtin, pixel_art) if stat else None
-            if key == self._background_key:
-                return
-            self.image = background_pixmap(path)
-            self._background_key = key
+            file_key = background_file_key(path)
+            key = (file_key, builtin, pixel_art) if file_key else None
+            if key != self._background_key:
+                if file_key in self.images:
+                    self.image = self.images[file_key]
+                elif file_key:
+                    self.image = QPixmap.fromImage(read_background(file_key))
+                    cache_image(self.images, file_key, self.image)
+                else:
+                    self.image = QPixmap()
+                self._background_key = key if not self.image.isNull() else None
         except OSError:
             self.image = QPixmap()
             self._background_key = None
@@ -118,14 +184,30 @@ class WindowBackdrop(QObject):
         active = not self.image.isNull()
         self._builtin = builtin and active
         self._pixel_art = pixel_art and active
-        if host.property("customBackground") != active or host.property("mascotBackground") != self._builtin:
-            host.setProperty("customBackground", active)
-            host.setProperty("mascotBackground", self._builtin)
-            for widget in [host, *host.findChildren(QWidget)]:
-                if widget.window() != host.window():
+        changed = host.property("customBackground") != active
+        host.setProperty("customBackground", active)
+        host.setProperty("mascotBackground", self._builtin)
+        editors = (QHeaderView, QTabBar, QLineEdit, QComboBox, QSpinBox, QTextEdit, QPlainTextEdit)
+        for root in self.style_roots or (host,):
+            if root is None:
+                continue
+            same = bool(root.property("navWallpaper")) == active
+            if same and not (changed and root.property("settingsWorkspace")):
+                continue
+            root.setProperty("navWallpaper", active)
+            for widget in [root, *root.findChildren(QWidget)]:
+                if same and not isinstance(widget, editors):
                     continue
-                widget.style().unpolish(widget)
-                widget.style().polish(widget)
+                if not (widget is root or isinstance(widget, editors)
+                        or widget.property("readingSurface")
+                        or isinstance(widget, QLabel) and widget.objectName() in {
+                            "FieldLabel", "Caption", "DialogCaption", "MetaLabel", "MutedLabel", "InfoChip", "FieldError"
+                        }
+                        or isinstance(widget, QPushButton)):
+                    continue
+                if widget.window() == host.window():
+                    widget.style().unpolish(widget)
+                    widget.style().polish(widget)
         host.update()
 
     def set_visibility(self, visibility):
@@ -173,6 +255,9 @@ class WindowBackdrop(QObject):
             painter.drawPixmap(QRectF(rect), self._viewport, QRectF(self._viewport.rect()))
 
     def _prepare_glass(self):
+        initial = getattr(self.host, "_initial_frame", None)
+        if initial is not None:
+            initial.apply(self)
         key, dark, colors = self._scene()
         self.glass.prepare(
             key, self.host.size(),

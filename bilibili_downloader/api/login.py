@@ -4,7 +4,6 @@ import logging
 from urllib.parse import urljoin
 
 import httpx
-import qrcode
 from PIL import Image
 
 from bilibili_downloader.api import endpoints as ep
@@ -60,6 +59,8 @@ class LoginManager:
         qrcode_key = data["data"]["qrcode_key"]
 
         # Generate QR image
+        import qrcode
+
         qr = qrcode.QRCode(version=1, box_size=10, border=2)
         qr.add_data(url)
         qr.make(fit=True)

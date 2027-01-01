@@ -33,6 +33,14 @@ if sys.platform in ('darwin', 'win32'):
     # HTTPX's own CLI is separate from BiliFlow's CLI and pulls in Pygments.
     excludes.append('httpx._main')
 
+if sys.platform == "win32":
+    import subprocess
+    splash = subprocess.run([sys.executable, str(Path(SPECPATH) / "scripts/build_splash.py")])
+    # Only a missing compiler is optional. Never include stale output or mask compilation errors.
+    if splash.returncode != 3:
+        splash.check_returncode()
+        datas.append((str(Path(SPECPATH) / "build/splash/BiliFlowSplash.exe"), "."))
+
 a = Analysis(
     ['bilibili_downloader/__main__.py'],
     pathex=[],

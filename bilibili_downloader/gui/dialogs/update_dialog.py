@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
 
 from bilibili_downloader import __version__
 from bilibili_downloader.gui.widgets.dialog_shell import AppDialog
-from bilibili_downloader.gui.widgets.release_notes import ReleaseNotesBrowser
 from bilibili_downloader.gui.widgets.responsive_actions import (
     ActionButton,
     ResponsiveActions,
@@ -21,6 +20,8 @@ class UpdateDialog(AppDialog):
     SKIP = 3
 
     def __init__(self, release, parent=None):
+        from bilibili_downloader.gui.widgets.release_notes import ReleaseNotesBrowser
+
         super().__init__(parent)
         self.setWindowTitle("发现新版本")
         screen = parent.screen() if parent is not None else self.screen()

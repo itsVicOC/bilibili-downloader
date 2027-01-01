@@ -154,6 +154,7 @@ from bilibili_downloader.gui.widgets.workspace_background import (
     WindowBackdrop,
     WorkspaceStack,
 )
+from bilibili_downloader.gui.widgets.workspace_preloader import WorkspacePreloader
 from bilibili_downloader.gui.window_chrome import WindowChrome
 from bilibili_downloader.utils.clipboard_sources import (
     ClipboardCandidate,
@@ -284,7 +285,14 @@ class MainWindow(QMainWindow):
         self._update_transaction = None
         self._update_helper = None
         self._provided_live_controller = live_controller
-        self.backdrop = WindowBackdrop(self)
+        self.backdrop = WindowBackdrop(self, workspace=True)
+        self._preloader = WorkspacePreloader(self)
+        self._prepared_theme = None
+        self._initial_frame = None
+        if sys.platform == "win32" and remember_window and not startup_paused:
+            from .first_frame import FirstFrame
+            self._initial_frame = FirstFrame()
+            self._initial_frame.request(self)
         self._setup_ui()
         self._setup_menu()
         self._setup_status_bar()
@@ -330,6 +338,7 @@ class MainWindow(QMainWindow):
         return BilibiliAPIClient(
             sessdata=self._settings.sessdata or None,
             auth_cookies=auth_cookies,
+            prepare_async=sys.platform == "win32" and not hasattr(self, "_api_client"),
         )
 
     def _apply_thread_pool_settings(self):
@@ -493,6 +502,8 @@ class MainWindow(QMainWindow):
         self._library_page.preferences_changed.connect(self._save_library_preferences)
         self._workspace_pages.addWidget(self._task_page)
         settings_page = QWidget()
+        settings_page.setProperty("settingsWorkspace", True)
+        settings_page.setProperty("navWallpaper", bool(self._settings.appearance.backgrounds.settings))
         settings_layout = QVBoxLayout(settings_page)
         settings_layout.setContentsMargins(24, 24, 24, 24)
         settings_layout.setSpacing(16)
@@ -1124,7 +1135,7 @@ class MainWindow(QMainWindow):
             self._sync_workspace_actions()
             return False
         if index == 3 and not self._settings_page.dirty:
-            self._settings_page.load_settings(self._settings)
+            self._settings_page.refresh_settings(self._settings)
         previous = self._workspace_pages.currentIndex()
         if previous == DISCOVER_WORKSPACE and index != previous:
             self._discover_position = self._discover_scroll.verticalScrollBar().value()
@@ -1138,8 +1149,10 @@ class MainWindow(QMainWindow):
             self._header_stack.setCurrentIndex(index)
         self._sync_workspace_actions()
         for i, button in enumerate([*self._nav_buttons, self._settings_nav, self._discover_nav]):
-            button.setObjectName("NavButtonActive" if i == index else "NavButton")
-            repolish(button)
+            name = "NavButtonActive" if i == index else "NavButton"
+            if button.objectName() != name:
+                button.setObjectName(name)
+                repolish(button)
             button._sync_icon()
         clipboard = getattr(self, "_clipboard", None)
         if clipboard is not None:
@@ -1151,6 +1164,10 @@ class MainWindow(QMainWindow):
         workspace = WORKSPACE_NAMES[0 if index == DISCOVER_WORKSPACE else index]
         reference = getattr(self._settings.appearance.backgrounds, workspace)
         entry = builtin_background(reference)
+        self.backdrop.style_roots = (
+            self._workspace_pages.currentWidget(), self._sidebar,
+            self._workspace_toolbar, getattr(self, "_status_bar", None),
+        )
         self._workspace_pages.set_background(
             background_path(reference, self._background_store),
             builtin=entry is not None,
@@ -1169,6 +1186,11 @@ class MainWindow(QMainWindow):
             painter = QPainter(self)
             self.backdrop.paint(painter)
             painter.end()
+            app = QApplication.instance()
+            theme = (app.property("colorTheme"), app.property("darkTheme"))
+            if getattr(self, "_shell_enabled", False) and theme != self._prepared_theme:
+                self._preloader.schedule(1500 if self._prepared_theme is None else 450)
+                self._prepared_theme = theme
 
     def _sync_workspace_actions(self):
         for index, action in enumerate(getattr(self, "_workspace_actions", ())):
@@ -2916,6 +2938,8 @@ class MainWindow(QMainWindow):
             self._settings_page._notice.set_message(f"设置保存失败：{exc}", "danger")
             return False
         theme_changed = new_settings.appearance.theme != self._settings.appearance.theme
+        if new_settings.appearance != self._settings.appearance:
+            self._preloader.schedule()
         self._settings = new_settings
         if self._theme_manager is None and theme_changed:
             self._theme_manager = ThemeManager(QApplication.instance(), new_settings.appearance.theme, new_settings.appearance.mode)
@@ -3304,6 +3328,9 @@ class MainWindow(QMainWindow):
             return
         self.flush_window_state()
         self._shutdown_started = True
+        if self._clipboard is not None:
+            self._clipboard.dispose()
+        self._preloader.timer.stop()
         self._set_shell_enabled(False)
         self._status_bar.showMessage("正在停止后台任务并完成录制收尾…")
         self._batch_page.cancel_resolution()
@@ -3325,6 +3352,8 @@ class MainWindow(QMainWindow):
 
     def _poll_shutdown(self):
         if self._shutdown_complete:
+            return
+        if self._initial_frame and not self._initial_frame.shutdown_ready():
             return
         if not (self._live_controller.background_stopped
                 and self._download_pool.waitForDone(0)

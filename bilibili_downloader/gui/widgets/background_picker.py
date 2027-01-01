@@ -97,10 +97,20 @@ class BackgroundPicker(QWidget):
         self._refresh_thumbnail()
         self.changed.emit()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if getattr(self, "_thumbnail_pending", False):
+            self._refresh_thumbnail()
+
     def _refresh_thumbnail(self):
         self.preview.clear()
         entry = builtin_background(self.reference)
         self.preview.pixel_art = entry is not None and entry.style == "pixel"
+        self._thumbnail_pending = not self.isVisible() and self.prepared is None
+        if self._thumbnail_pending:
+            self.reset.setEnabled(bool(self.reference))
+            self.status.setText((entry.title if entry else "自定义背景") if self.reference else "使用主题默认背景")
+            return
         pixmap = QPixmap()
         if self.prepared is not None:
             pixmap.loadFromData(self.prepared.preview)
