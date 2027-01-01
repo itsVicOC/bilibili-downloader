@@ -3322,6 +3322,8 @@ class MainWindow(QMainWindow):
             return
         self.flush_window_state()
         self._shutdown_started = True
+        if self._clipboard is not None:
+            self._clipboard.dispose()
         self._preloader.timer.stop()
         self._set_shell_enabled(False)
         self._status_bar.showMessage("正在停止后台任务并完成录制收尾…")
