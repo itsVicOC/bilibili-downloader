@@ -288,6 +288,11 @@ class MainWindow(QMainWindow):
         self.backdrop = WindowBackdrop(self, workspace=True)
         self._preloader = WorkspacePreloader(self)
         self._prepared_theme = None
+        self._initial_frame = None
+        if sys.platform == "win32" and remember_window and not startup_paused:
+            from .first_frame import FirstFrame
+            self._initial_frame = FirstFrame()
+            self._initial_frame.request(self)
         self._setup_ui()
         self._setup_menu()
         self._setup_status_bar()
@@ -3347,6 +3352,8 @@ class MainWindow(QMainWindow):
 
     def _poll_shutdown(self):
         if self._shutdown_complete:
+            return
+        if self._initial_frame and not self._initial_frame.shutdown_ready():
             return
         if not (self._live_controller.background_stopped
                 and self._download_pool.waitForDone(0)

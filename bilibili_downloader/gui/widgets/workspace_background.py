@@ -255,6 +255,9 @@ class WindowBackdrop(QObject):
             painter.drawPixmap(QRectF(rect), self._viewport, QRectF(self._viewport.rect()))
 
     def _prepare_glass(self):
+        initial = getattr(self.host, "_initial_frame", None)
+        if initial is not None:
+            initial.apply(self)
         key, dark, colors = self._scene()
         self.glass.prepare(
             key, self.host.size(),

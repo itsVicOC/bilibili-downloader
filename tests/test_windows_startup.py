@@ -2,7 +2,11 @@
 
 from concurrent.futures import ThreadPoolExecutor
 
+from PySide6.QtGui import QImage
+
 from bilibili_downloader.api.client import BilibiliAPIClient
+from bilibili_downloader.gui import first_frame
+from bilibili_downloader.gui.widgets.workspace_background import background_file_key
 
 
 def test_parallel_first_use_shares_client_and_closes():
@@ -22,6 +26,28 @@ def test_exit_before_first_request():
     api.prepare_http()
     api.close()
     assert api._client.is_closed
+
+
+def test_initial_background_read_and_invalid_files(tmp_path):
+    path = tmp_path / "background.png"
+    image = QImage(64, 48, QImage.Format_RGB32)
+    image.fill(0xffabcdef)
+    assert image.save(str(path))
+    key = background_file_key(path)
+    assert first_frame._decode(key) == image
+    path.write_bytes(b"invalid")
+    assert first_frame._decode(key) is None
+    assert first_frame._decode(background_file_key(path)) is None
+    path.unlink()
+    assert first_frame._decode(key) is None
+
+
+def test_initial_background_rejects_oversize_image(tmp_path):
+    path = tmp_path / "wide.png"
+    image = QImage(3841, 16, QImage.Format_RGB32)
+    image.fill(0)
+    assert image.save(str(path))
+    assert first_frame._decode(background_file_key(path)) is None
 
 
 def test_hidden_picker_loads_latest_background_on_show():
@@ -68,3 +94,12 @@ def test_unused_client_close_does_not_start_transport():
     api.prepare_http()
     api.close()
     assert api._http is None
+
+
+def test_first_frame_cancellation_is_per_window():
+    first = first_frame.FirstFrame()
+    second = first_frame.FirstFrame()
+    assert first.shutdown_ready()
+    assert first._cancelled.is_set()
+    assert not second._cancelled.is_set()
+    assert second.shutdown_ready()
