@@ -383,6 +383,17 @@ def _confirm_cli_copyright(flag_acknowledged: bool) -> bool:
 
 
 def _launch_gui():
+    if sys.platform != "win32":
+        return _run_gui()
+    from bilibili_downloader.gui import startup
+    try:
+        startup.start()
+        return _run_gui(startup)
+    finally:
+        startup.close()
+
+
+def _run_gui(startup=None):
     """Launch the PySide6 GUI application."""
     try:
         from PySide6.QtCore import QTimer
@@ -421,6 +432,8 @@ def _launch_gui():
         try:
             installation_guard.acquire()
         except OSError as exc:
+            if startup:
+                startup.close()
             from bilibili_downloader.gui.widgets.components import MessageBox
             MessageBox("暂时无法启动", str(exc), tone="warning").exec()
             return
@@ -428,7 +441,11 @@ def _launch_gui():
     transaction = startup_transaction(config.data_dir)
     failure = startup_failure(config.data_dir)
     lease = RuntimeLease(config.data_dir / "runtime.lock")
+    if startup and (transaction or failure):
+        startup.close()
     if transaction is None and not lease.acquire():
+        if startup:
+            startup.close()
         from bilibili_downloader.gui.widgets.components import MessageBox
         MessageBox("正在安装更新", "更新程序正在替换应用，请稍后重新打开。", tone="warning").exec()
         return
@@ -438,7 +455,10 @@ def _launch_gui():
         theme_manager.set_mode(appearance.mode)
         window = MainWindow(config, startup_paused=transaction is not None, theme_manager=theme_manager, remember_window=True, monitor_clipboard=True)
         lifecycle = ApplicationLifecycle(app, window)
-        window.show_initial()
+        if startup and not transaction and not failure:
+            startup.show(window)
+        else:
+            window.show_initial()
         if sys.platform == "darwin" and getattr(sys, "frozen", False):
             from pathlib import Path
             notice = macos_installation_notice(Path(sys.executable))
