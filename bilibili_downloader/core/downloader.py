@@ -9,6 +9,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urljoin, urlsplit
@@ -44,12 +45,12 @@ RANGE_CHUNK_SIZE = 4 * 1024 * 1024
 MAX_RETRIES = 5
 
 
+@cache
 def _create_ssl_context() -> ssl.SSLContext:
     """Create a TLS context backed by the CA bundle shipped with the app."""
     return ssl.create_default_context(cafile=certifi.where())
 
 
-SSL_CONTEXT = _create_ssl_context()
 _OUTPUT_PATH_LOCK = threading.Lock()
 _RESERVED_OUTPUT_PATHS: set[Path] = set()
 _CACHE_PATH_LOCK = threading.Lock()
@@ -404,7 +405,7 @@ class StreamDownloader:
         transport = httpx.HTTPTransport(
             http2=False,
             retries=1,
-            verify=SSL_CONTEXT,
+            verify=_create_ssl_context(),
         )
         with httpx.Client(transport=transport) as client:
             for attempt in range(self._max_retries):

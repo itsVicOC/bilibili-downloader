@@ -3,6 +3,7 @@
 import logging
 import threading
 import time
+from concurrent.futures import Future
 from typing import Mapping, Optional
 
 import httpx
@@ -55,6 +56,7 @@ class BilibiliAPIClient:
         *,
         resolve_control: ResolveControl | None = None,
         request_timeout: float = 30.0,
+        prepare_async: bool = False,
     ):
         self._resolve_control = resolve_control or ResolveControl()
         cookies = filter_auth_cookies(
@@ -64,7 +66,7 @@ class BilibiliAPIClient:
         )
         if sessdata and "SESSDATA" not in cookies:
             cookies["SESSDATA"] = sessdata
-        self._client = httpx.Client(
+        options = dict(
             base_url=ep.BASE_URL,
             headers={
                 "User-Agent": USER_AGENT,
@@ -74,11 +76,57 @@ class BilibiliAPIClient:
             timeout=request_timeout,
             http2=True,
         )
+        self._http_lock = threading.Lock()
+        self._http_closed = False
+        self._http_options = options
+        self._http = None
+        if not prepare_async:
+            self._http = httpx.Client(**options)
         self._wbi_signer = WBISigner()
         self._wbi_mixin_key: Optional[str] = None
         self._wbi_cached_at: Optional[float] = None
         self._wbi_lock = threading.Lock()
         self._auth_cookies = cookies
+
+    def prepare_http(self):
+        """Start TLS preparation without making interpreter shutdown join the worker."""
+        with self._http_lock:
+            if self._http is not None or self._http_closed:
+                return
+            pending = Future()
+            self._http = pending
+            try:
+                threading.Thread(target=self._prepare, args=(pending,),
+                                 name="BiliFlowHTTP", daemon=True).start()
+            except RuntimeError:
+                self._http = None  # First use can still initialize synchronously.
+
+    def _prepare(self, pending):
+        try:
+            client = httpx.Client(**self._http_options)
+            with self._http_lock:
+                if self._http_closed:
+                    client.close()
+                pending.set_result(client)
+        except Exception as exc:
+            pending.set_exception(exc)
+
+    @property
+    def _client(self):
+        with self._http_lock:
+            client = self._http
+            create = client is None
+            if create:
+                if self._http_closed:
+                    raise RuntimeError("API client is closed")
+                self._http = client = Future()
+        if create:
+            self._prepare(client)
+        return client.result() if isinstance(client, Future) else client
+
+    @_client.setter
+    def _client(self, client):
+        self._http = client
 
     @property
     def sessdata(self) -> Optional[str]:
@@ -723,7 +771,17 @@ class BilibiliAPIClient:
 
     def close(self):
         """Close the underlying HTTP client."""
-        self._client.close()
+        with self._http_lock:
+            if self._http_closed:
+                return
+            self._http_closed = True
+            client = self._http
+            if isinstance(client, Future):
+                if not client.done() or client.exception() is not None:
+                    return
+                client = client.result()
+        if client is not None:
+            client.close()
 
 
 def _parse_video_info(bvid: str, data: dict) -> VideoInfo:

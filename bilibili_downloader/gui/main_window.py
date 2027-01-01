@@ -333,6 +333,7 @@ class MainWindow(QMainWindow):
         return BilibiliAPIClient(
             sessdata=self._settings.sessdata or None,
             auth_cookies=auth_cookies,
+            prepare_async=sys.platform == "win32" and not hasattr(self, "_api_client"),
         )
 
     def _apply_thread_pool_settings(self):
